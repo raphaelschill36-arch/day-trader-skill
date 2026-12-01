@@ -73,6 +73,30 @@ or in the `SEC_USER_AGENT` environment variable.
 | `/trader-analyst` | Earnings Analyst | Reads earnings reports and sums up what changed. |
 | `/trader-pelosi` | Pelosi Tracker | Reads Congress's stock-trade disclosures the minute they are filed. |
 
+## The app: backtest and paper trading
+
+`trader-app/` is a local web app on top of the same tools. Standard library
+only, bound to 127.0.0.1, paper trading only: there is no broker code in it.
+
+```bash
+python3 trader-app/server.py --open        # http://127.0.0.1:8765
+```
+
+- **Backtest**: the opening-range breakout over the last 60 sessions of one or
+  many tickers. Long, short or both; stop at the range midpoint, the far side
+  or a percent; target in R; entry window and flat-by time. Costs are in:
+  slippage, commission, gap fills through the stop, and entry at the signal
+  close or the next open. You get the win rate, average R before and after
+  costs, profit factor, drawdown, the equity curve and every trade.
+- **Parameter comparison**: stop rule by target R on the same data, with a
+  warning that the best cell is partly luck.
+- **Time Machine**: the 10,000 replays and the real history, with the fan chart.
+- **Paper account**: a bracket order (entry, stop, target, flat-by) checked
+  against your limits like `/trader-risk`, shown as a ticket, and sent only
+  after you type yes. It lives in `trader/paper.json` and fills from the
+  5-minute bars. It picks up `trader/plan.json` and `trader/orders.json` if the
+  skills wrote them.
+
 ## How to use it
 
 Everything lands in a `trader/` folder in your project, and each skill reads
