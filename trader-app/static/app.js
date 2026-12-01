@@ -139,10 +139,21 @@ $("#tm-form").onsubmit = async e => {
 
 // ---- paper
 function paperForm(sym) {
-  fields($("#pp-form"), [["symbol", "Ticker", sym || "TSLA"], ["side", "Seite", "buy", ["buy", "sell"]], ["type", "Typ", "market", ["market", "limit"]], ["limit", "Limit", ""], ["qty", "Stück", "1"], ["stop", "Stop", ""], ["target", "Ziel", ""], ["flat_by", "Flat bis", "15:55"]]);
+  fields($("#pp-form"), [["broker", "Ziel", D.info && D.info.alpaca ? "alpaca" : "lokal", ["lokal", "alpaca"]], ["symbol", "Ticker", sym || "TSLA"], ["side", "Seite", "buy", ["buy", "sell"]], ["type", "Typ", "market", ["market", "limit"]], ["limit", "Limit", ""], ["qty", "Stück", "1"], ["stop", "Stop", ""], ["target", "Ziel", ""], ["flat_by", "Flat bis", "15:55"]]);
   $("#pp-form .go").textContent = "Prüfen";
 }
+async function loadAlpaca() {
+  const el = $("#pp-alpaca"); if (!D.info || !D.info.alpaca) { el.innerHTML = '<p class="hint">Alpaca Paper aus: ALPACA_KEY_ID und ALPACA_SECRET_KEY setzen und die App neu starten.</p>'; return; }
+  try {
+    const a = await api("/api/alpaca"), ac = a.account;
+    el.innerHTML = "<h3>Alpaca Paper</h3>" + cards([["Status", ac.status], ["Cash", usd(+ac.cash)], ["Equity", usd(+ac.equity)], ["Kaufkraft", usd(+ac.buying_power)]])
+      + (a.positions.length ? "<table><tr><th>Ticker</th><th>Stk</th><th>Einstand</th><th>Kurs</th><th>P&amp;L</th><th></th></tr>" + a.positions.map(p => "<tr><td>" + esc(p.symbol) + "</td><td>" + esc(p.qty) + "</td><td>" + f2(p.avg_entry_price) + "</td><td>" + f2(p.current_price) + '</td><td class="' + sgn(+p.unrealized_pl) + '">' + usd(+p.unrealized_pl) + '</td><td><button class="sm" data-a="close" data-s="' + esc(p.symbol) + '">Schließen</button></td></tr>').join("") + '</table><p><button class="sm" data-a="flatten">Alles schließen</button></p>' : '<p class="hint">Keine offenen Positionen.</p>')
+      + (a.orders.length ? '<div class="scroll"><table><tr><th>Ticker</th><th>Seite</th><th>Stk</th><th>Typ</th><th>Status</th><th></th></tr>' + a.orders.map(o => "<tr><td>" + esc(o.symbol) + "</td><td>" + esc(o.side) + "</td><td>" + esc(o.qty) + "</td><td>" + esc(o.order_class || o.type) + "</td><td>" + esc(o.status) + "</td><td>" + (["new", "accepted", "held", "partially_filled"].includes(o.status) ? '<button class="sm" data-a="cancel" data-i="' + esc(o.id) + '">Abbrechen</button>' : "") + "</td></tr>").join("") + "</table></div>" : "");
+    el.querySelectorAll("button[data-a]").forEach(b => b.onclick = async () => { if (b.dataset.a === "flatten" && !confirm("Alle Positionen und Orders im Alpaca-Paper-Konto schließen?")) return; try { await api("/api/alpaca/" + b.dataset.a, {id: b.dataset.i, symbol: b.dataset.s}); } catch (x) { fail(el, x); return; } loadAlpaca(); });
+  } catch (x) { fail(el, x); }
+}
 async function loadPaper() {
+  loadAlpaca();
   const out = $("#pp-state");
   try {
     const s = await api("/api/paper");
@@ -158,11 +169,12 @@ let pending = null;
 $("#pp-form").onsubmit = async e => {
   e.preventDefault(); const t = $("#pp-ticket");
   try {
-    const r = await api("/api/paper/preview", read(e.target)), o = r.order; pending = read(e.target);
+    pending = read(e.target); const via = pending.broker === "alpaca" ? "/api/alpaca/" : "/api/paper/"; delete pending.broker; pending.via = via;
+    const r = await api(via + "preview", Object.assign({}, pending, {via: undefined})), o = r.order;
     t.innerHTML = '<div class="ticket"><b>' + o.side.toUpperCase() + " " + o.qty + " " + o.symbol + "</b> " + o.type + " @ " + f2(o.entry) + ", Stop " + f2(o.stop) + ", Ziel " + f2(o.target) + ", flat " + o.flat_by
       + "<ul>" + r.checks.map(c => '<li class="' + (c.ok ? "ok" : "no") + '">' + esc(c.why) + "</li>").join("") + "</ul>"
-      + (r.pass ? '<p>Paper-Order: tippe <b>yes</b> für genau diese Order.</p><input id="yes" placeholder="yes"> <button class="go" id="send">Paper-Order senden</button>' : '<p class="dn">Gesperrt: erst die BLOCK-Punkte beheben.</p>') + "</div>";
-    if (r.pass) $("#send").onclick = async () => { try { await api("/api/paper/place", Object.assign({}, pending, {reply: $("#yes").value})); t.innerHTML = ""; loadPaper(); } catch (x) { fail(t, x); } };
+      + (r.pass ? '<p>' + (via === "/api/alpaca/" ? "Geht an das Alpaca-Paper-Konto (Bracket, Tagesorder). Positionen werden um " + o.flat_by + " automatisch geschlossen, solange die App läuft." : "Lokale Paper-Order.") + ' Tippe <b>yes</b> für genau diese Order.</p><input id="yes" placeholder="yes"> <button class="go" id="send">Paper-Order senden</button>' : '<p class="dn">Gesperrt: erst die BLOCK-Punkte beheben.</p>') + "</div>";
+    if (r.pass) $("#send").onclick = async () => { try { await api(pending.via + "place", Object.assign({}, pending, {via: undefined, reply: $("#yes").value})); t.innerHTML = ""; loadPaper(); } catch (x) { fail(t, x); } };
   } catch (x) { fail(t, x); }
 };
 

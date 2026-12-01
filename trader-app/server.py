@@ -22,13 +22,15 @@ from urllib.parse import urlparse, parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine  # noqa: E402
+import alpaca  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_BODY = 1 << 20
 
 
 class App(object):
-    def __init__(self, trader_dir, offline=None, now=None):
+    def __init__(self, trader_dir, offline=None, now=None, broker=None):
+        self.broker = broker or alpaca.Alpaca()
         self.trader_dir = trader_dir
         self.data = engine.Data(offline=offline, cache_dir=os.path.join(trader_dir, "cache"), now=now)
         self.paper = engine.Paper(os.path.join(trader_dir, "paper.json"), self.data)
@@ -43,12 +45,73 @@ class App(object):
                 return self.paper.state()
         if path == "/api/pipeline":
             return engine.import_pipeline(self.trader_dir)
+        if path == "/api/alpaca":
+            return self.alpaca_state()
         if path == "/api/info":
-            return {"paper": True, "offline": bool(self.data.offline), "defaults": engine.DEFAULTS,
+            return {"paper": True, "alpaca": self.broker.configured, "offline": bool(self.data.offline), "defaults": engine.DEFAULTS,
                     "limits": engine.PAPER_LIMITS}
         raise engine.AppError("no such endpoint")
 
+    def alpaca_state(self):
+        if not self.broker.configured:
+            return {"configured": False}
+        try:
+            acct, pos, orders = self.broker.account(), self.broker.positions(), self.broker.orders()
+        except alpaca.AlpacaError as e:
+            raise engine.AppError(str(e))
+        return {"configured": True, "account": {k: acct.get(k) for k in ("status", "cash", "equity", "buying_power", "last_equity")},
+                "positions": pos, "orders": orders}
+
+    def broker_account(self):
+        """Free cash and today's P&L from Alpaca, bounded by the budget in the limits."""
+        try:
+            a = self.broker.account()
+        except alpaca.AlpacaError as e:
+            raise engine.AppError(str(e))
+        budget = float(self.paper.load()["limits"]["budget"])
+        cash = min(float(a.get("cash") or 0), budget)
+        pl = float(a.get("equity") or 0) - float(a.get("last_equity") or 0)
+        return {"cash_free": cash, "today_realized": pl}
+
+    def flatten_due(self):
+        """Close everything once the flat-by time has passed. Returns True if it acted."""
+        if not self.broker.configured:
+            return False
+        now = self.paper.now_et()
+        L = self.paper.load()["limits"]
+        if now.weekday() >= 5 or now.hour * 60 + now.minute < engine.clock_min(L["flat_by"], "flat_by"):
+            return False
+        try:
+            if not self.broker.positions():
+                return False
+            self.broker.close_all()
+            return True
+        except alpaca.AlpacaError:
+            return False
+
     def post(self, path, b):
+        if path in ("/api/alpaca/preview", "/api/alpaca/place"):
+            acct = self.broker_account()
+            if path.endswith("preview"):
+                return self.paper.place(b, confirm=False, account=acct)
+            if str(b.get("reply", "")).strip().lower() not in ("yes", "ja", "y"):
+                raise engine.AppError("type yes to send this order to the Alpaca paper account")
+            with self.lock:
+                try:
+                    return self.paper.place(b, confirm=True, account=acct, send=self.broker.place_bracket)
+                except alpaca.AlpacaError as e:
+                    raise engine.AppError(str(e))
+        if path in ("/api/alpaca/cancel", "/api/alpaca/close", "/api/alpaca/flatten"):
+            try:
+                if path.endswith("cancel"):
+                    self.broker.cancel(str(b.get("id")))
+                elif path.endswith("close"):
+                    self.broker.close_position(engine.clean_symbol(b.get("symbol")))
+                else:
+                    self.broker.close_all()
+            except alpaca.AlpacaError as e:
+                raise engine.AppError(str(e))
+            return {"ok": True}
         if path == "/api/backtest":
             return engine.backtest(self.data, b)
         if path == "/api/sweep":
@@ -159,11 +222,23 @@ def main(argv=None):
     ap.add_argument("--trader-dir", default="trader", help="where paper.json and the chart cache live")
     ap.add_argument("--offline", help="folder with <SYM>-60d5m.json(.gz) files instead of Yahoo")
     ap.add_argument("--now", help='pin the clock, New York time, e.g. "2026-10-19 10:50"')
+    ap.add_argument("--no-auto-flat", action="store_true", help="do not close positions at the flat-by time")
     ap.add_argument("--open", action="store_true", help="open the browser")
     a = ap.parse_args(argv)
     app = App(a.trader_dir, a.offline, a.now)
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(app, a.port))
     url = "http://127.0.0.1:%d" % a.port
+    if not a.no_auto_flat:
+        def loop():
+            import time
+            while True:
+                try:
+                    app.flatten_due()
+                except Exception:
+                    pass
+                time.sleep(30)
+        threading.Thread(target=loop, daemon=True).start()
+    print("alpaca paper: %s" % ("keys found" if app.broker.configured else "no keys (ALPACA_KEY_ID, ALPACA_SECRET_KEY)"))
     print("trader-app on %s  (paper trading only, Ctrl+C stops it)" % url)
     if a.open:
         webbrowser.open(url)

@@ -96,6 +96,18 @@ python3 trader-app/server.py --open        # http://127.0.0.1:8765
   after you type yes. It lives in `trader/paper.json` and fills from the
   5-minute bars. It picks up `trader/plan.json` and `trader/orders.json` if the
   skills wrote them.
+- **Alpaca paper account** (optional): set your paper keys, then pick "alpaca"
+  in the order form. The order still has to pass the checks and your typed yes,
+  and then goes as a day bracket order to `paper-api.alpaca.markets`. That
+  address is fixed in the code, so live keys and live endpoints cannot be used.
+  Free cash and the day's P&L come from Alpaca, capped by your budget. Positions
+  are closed at your flat-by time while the app runs (`--no-auto-flat` turns that off).
+
+```bash
+export ALPACA_KEY_ID=...        # Paper keys only, set on your own machine, never in a chat
+export ALPACA_SECRET_KEY=...
+python3 trader-app/server.py --open
+```
 
 ## How to use it
 

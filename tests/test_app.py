@@ -166,12 +166,123 @@ class Http(unittest.TestCase):
         self.assertEqual(self.req("/api/paper/place", o)[0], 400)
         self.assertEqual(self.req("/api/paper/place", dict(o, reply="yes"))[0], 200)
 
-    def test_no_broker_code(self):
-        for f in ("engine.py", "server.py"):
+    def test_broker_code_lives_in_one_file_and_is_paper_only(self):
+        for f in ("engine.py", "static/app.js"):
             with open(os.path.join(ROOT, "trader-app", f), encoding="utf-8") as fh:
-                src = fh.read().lower()
-            for bad in ("alpaca", "api_key", "secret", "place_stock_order"):
-                self.assertNotIn(bad, src, f)
+                self.assertNotIn("api.alpaca", fh.read().lower(), f)
+        with open(os.path.join(ROOT, "trader-app", "alpaca.py"), encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertEqual(src.count("alpaca.markets"), 1)       # the one constant
+        self.assertIn('PAPER_BASE = "https://paper-api.alpaca.markets"', src)
+        self.assertNotIn('"https://api.alpaca', src)
+
+
+class FakeAlpaca(object):
+    """A tiny stand-in for the paper API, on 127.0.0.1."""
+    def __init__(self):
+        from http.server import BaseHTTPRequestHandler
+        me = self
+        self.posted, self.deleted, self.cash, self.positions = [], [], "5000", []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _j(self, obj, code=200):
+                raw = json.dumps(obj).encode()
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                if self.headers.get("APCA-API-KEY-ID") != "k" or self.headers.get("APCA-API-SECRET-KEY") != "s":
+                    return self._j({"message": "forbidden"}, 403)
+                if self.path == "/v2/account":
+                    return self._j({"status": "ACTIVE", "cash": me.cash, "equity": me.cash, "last_equity": me.cash,
+                                    "buying_power": "20000"})
+                if self.path == "/v2/positions":
+                    return self._j(me.positions)
+                return self._j([])
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                me.posted.append(body)
+                self._j({"id": "ord-1", "status": "accepted"})
+
+            def do_DELETE(self):
+                me.deleted.append(self.path)
+                self._j({})
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
+
+    def stop(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+class AlpacaPaper(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.fake = FakeAlpaca()
+        self.broker = server.alpaca.Alpaca("k", "s", self.fake.base)
+        self.app = server.App(self.dir, OFFLINE, NOW, broker=self.broker)
+        meta, bars, _ = self.app.data.bars("TSLA")
+        px = float(meta.get("regularMarketPrice") or bars[-1]["c"])
+        self.o = {"symbol": "TSLA", "qty": 5, "stop": round(px - 5, 2), "target": round(px + 6, 2)}
+
+    def tearDown(self):
+        self.fake.stop()
+        shutil.rmtree(self.dir)
+
+    def test_live_endpoint_is_refused(self):
+        with self.assertRaises(server.alpaca.AlpacaError):
+            server.alpaca.Alpaca("k", "s", "https://api.alpaca.markets")
+        with self.assertRaises(server.alpaca.AlpacaError):
+            server.alpaca.Alpaca("k", "s", "https://evil.example")
+
+    def test_no_keys_means_no_orders(self):
+        b = server.alpaca.Alpaca("", "", self.fake.base)
+        app = server.App(self.dir, OFFLINE, NOW, broker=b)
+        with self.assertRaises(server.engine.AppError):
+            app.post("/api/alpaca/preview", self.o)
+
+    def test_preview_sends_nothing(self):
+        r = self.app.post("/api/alpaca/preview", self.o)
+        self.assertTrue(r["pass"])
+        self.assertEqual(self.fake.posted, [])
+
+    def test_needs_yes_then_sends_a_bracket(self):
+        with self.assertRaises(server.engine.AppError):
+            self.app.post("/api/alpaca/place", self.o)
+        self.assertEqual(self.fake.posted, [])
+        r = self.app.post("/api/alpaca/place", dict(self.o, reply="yes"))
+        self.assertTrue(r["placed"])
+        b = self.fake.posted[0]
+        self.assertEqual((b["order_class"], b["side"], b["qty"], b["time_in_force"]), ("bracket", "buy", "5", "day"))
+        self.assertEqual(b["stop_loss"]["stop_price"], "%.2f" % self.o["stop"])
+        self.assertEqual(self.app.paper.load()["orders"][0]["broker_id"], "ord-1")
+
+    def test_blocked_order_never_reaches_alpaca(self):
+        bad = dict(self.o, qty=500, reply="yes")             # far over the max loss
+        r = self.app.post("/api/alpaca/place", bad)
+        self.assertFalse(r["placed"])
+        self.assertEqual(self.fake.posted, [])
+
+    def test_cash_comes_from_alpaca_capped_by_budget(self):
+        self.fake.cash = "1"
+        r = self.app.post("/api/alpaca/preview", self.o)
+        self.assertFalse(next(c for c in r["checks"] if c["check"] == "cash")["ok"])
+
+    def test_flatten_after_flat_by_only(self):
+        self.fake.positions = [{"symbol": "TSLA"}]
+        self.assertFalse(self.app.flatten_due())             # 10:50 is before 15:55
+        self.assertEqual(self.fake.deleted, [])
+        self.app.data.fixed_now = engine.tm.parse_now("2026-10-19 15:56")
+        self.assertTrue(self.app.flatten_due())
+        self.assertEqual(self.fake.deleted, ["/v2/positions?cancel_orders=true"])
 
 
 if __name__ == "__main__":

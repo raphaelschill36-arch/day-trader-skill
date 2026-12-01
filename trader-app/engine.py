@@ -562,7 +562,8 @@ class Paper(object):
         return tm.to_eastern(self.data.now_utc())
 
     # -- checks, in the spirit of trader-risk
-    def checks(self, doc, o):
+    def checks(self, doc, o, account=None):
+        """account: optional {cash_free, today_realized} from the broker, used instead of the journal."""
         L = doc["limits"]
         res = []
 
@@ -581,7 +582,7 @@ class Paper(object):
         add("max_loss", loss <= float(L["max_loss_per_trade_usd"]) + 1e-9,
             "loss at the stop $%.2f vs limit $%.2f" % (loss, float(L["max_loss_per_trade_usd"])))
         today = self.now_et().date().isoformat()
-        st = self.state(doc, refresh=False)
+        st = account or self.state(doc, refresh=False)
         n_today = sum(1 for x in doc["orders"] if x["created_et"][:10] == today and x["status"] != "rejected")
         add("trades_per_day", n_today < int(L["max_trades_per_day"]),
             "%d of %d trades today" % (n_today, int(L["max_trades_per_day"])))
@@ -637,14 +638,22 @@ class Paper(object):
             "note": str(raw.get("note") or "")[:200],
         }
 
-    def place(self, raw, confirm=False):
+    def place(self, raw, confirm=False, account=None, send=None):
+        """send(order) -> broker order dict, called only for a passing, confirmed order."""
         doc = self.load()
         o = self.order_from(raw, doc)
-        checks = self.checks(doc, o)
+        checks = self.checks(doc, o, account)
         ok = all(c["ok"] for c in checks)
         if not confirm or not ok:
             return {"order": o, "checks": checks, "pass": ok, "placed": False}
         L = doc["limits"]
+        if send:
+            b = send(o)
+            o.update(status="broker", broker="alpaca-paper", broker_id=b.get("id"), broker_status=b.get("status"))
+            o["checks"] = checks
+            doc["orders"].append(o)
+            self.save(doc)
+            return {"order": o, "checks": checks, "pass": True, "placed": True}
         o["status"] = "pending"
         if o["type"] == "market":
             long = o["side"] == "buy"
