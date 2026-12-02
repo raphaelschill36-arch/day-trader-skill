@@ -114,6 +114,8 @@ class App(object):
             return {"ok": True}
         if path == "/api/backtest":
             return engine.backtest(self.data, b)
+        if path == "/api/compare":
+            return engine.compare(self.data, b.get("params") or b, b.get("setups"))
         if path == "/api/sweep":
             return engine.sweep(self.data, b.get("params") or b, b.get("target_rs"), b.get("stop_rules"))
         if path == "/api/timemachine":

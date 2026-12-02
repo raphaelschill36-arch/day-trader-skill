@@ -13,6 +13,7 @@
   <nav id="tabs">
     <button data-tab="backtest" class="on">Backtest</button>
     <button data-tab="sweep">Parameter-Vergleich</button>
+    <button data-tab="cmp">Indikator-Vergleich</button>
     <button data-tab="tm">Time Machine</button>
     <button data-tab="paper">Paper-Konto</button>
   </nav>
@@ -25,6 +26,10 @@
 <section id="sweep" class="tab">
   <p class="hint">Probiert Stop-Regeln &times; Ziel-R auf denselben Daten. Je mehr Kombinationen, desto mehr ist die beste davon Zufall.</p>
   <div id="sw-out" class="out"></div>
+</section>
+<section id="cmp" class="tab">
+  <p class="hint">VWAP, 9er EMA und beide zusammen auf 15-Minuten-Kerzen, gegen die Opening-Range-Regel. Die Einstellungen kommen aus dem Backtest-Tab.</p>
+  <div id="cmp-out" class="out"></div>
 </section>
 <section id="tm" class="tab">
   <form id="tm-form" class="params"></form>

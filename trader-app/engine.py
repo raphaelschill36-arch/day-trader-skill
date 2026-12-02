@@ -59,12 +59,15 @@ tm = _load_tool("trader-timemachine", "timemachine")
 
 SESSION_BARS = tm.SESSION_BARS
 OPEN_MIN = tm.OPEN_MIN
-STOP_RULES = ("or_mid", "or_far", "pct")
+STOP_RULES = ("or_mid", "or_far", "pct", "bar")
+SETUPS = ("orb", "vwap", "ema9", "vwap_ema")
+EMA_N = 9
 SIDES = ("long", "short", "both")
 FILLS = ("close", "next_open")
 
 DEFAULTS = {
     "symbols": ["TSLA"],
+    "setup": "orb",
     "side": "long",
     "or_minutes": 15,
     "stop_rule": "or_mid",
@@ -232,8 +235,10 @@ def normalize_params(raw):
     p["symbols"] = syms
     if p["side"] not in SIDES:
         raise AppError("side must be long, short or both")
+    if p["setup"] not in SETUPS:
+        raise AppError("setup must be one of %s" % ", ".join(SETUPS))
     if p["stop_rule"] not in STOP_RULES:
-        raise AppError("stop_rule must be or_mid, or_far or pct")
+        raise AppError("stop_rule must be or_mid, or_far, bar or pct")
     if p["fill"] not in FILLS:
         raise AppError("fill must be close or next_open")
     p["or_minutes"] = int(_num(p, "or_minutes", 5, 120))
@@ -249,7 +254,7 @@ def normalize_params(raw):
     p["gap_fills"] = p["gap_fills"] in (True, "true", "1", 1, "on")
     until = clock_min(p["entry_until"], "entry_until")
     flat = clock_min(p["flat_by"], "flat_by")
-    first_close = OPEN_MIN + p["or_minutes"] + 5
+    first_close = OPEN_MIN + (p["or_minutes"] + 5 if p["setup"] == "orb" else 30)
     if (flat - OPEN_MIN) % 5 or (until - OPEN_MIN) % 5:
         raise AppError("entry_until and flat_by must be on the 5-minute grid")
     if not first_close <= until < flat <= tm.CLOSE_MIN:
@@ -264,27 +269,85 @@ def normalize_params(raw):
 def stop_for(rule, oh, ol, entry, long, stop_pct):
     if rule == "or_mid":
         return tm.cents_away((oh + ol) / 2.0, long)
-    if rule == "or_far":
+    if rule in ("or_far", "bar"):
         return tm.cents_away(ol if long else oh, long)
     f = stop_pct / 100.0
     return tm.cents_away(entry * (1 - f) if long else entry * (1 + f), long)
 
 
-def run_session(sym, date, D, p):
-    """The rule on one full session -> a trade dict or None."""
-    n = p["or_minutes"] // 5
-    oh, ol = tm.opening_range(D, n)
+def indicators(sessions):
+    """{date: [15-minute bars with h, l, c, vwap, ema9, end]} for one symbol's full sessions.
+
+    The 15-minute bars are three 5-minute bars each (26 per session). VWAP is the session's
+    running sum of typical price x volume over volume, read at each 15-minute bar's end (it
+    resets every day). The 9 EMA runs over the 15-minute closes and carries across days, like
+    on a chart; the first session only warms it up and gives no signals."""
+    out, ema, alpha = {}, None, 2.0 / (EMA_N + 1)
+    for n, (d, D) in enumerate(sessions):
+        pv = vol = 0.0
+        vw = []
+        for b in D:
+            v = b["v"] or 0
+            pv += (b["h"] + b["l"] + b["c"]) / 3.0 * v
+            vol += v
+            vw.append(pv / vol if vol else b["c"])
+        bars = []
+        for j in range(SESSION_BARS // 3):
+            tri = D[3 * j:3 * j + 3]
+            c = tri[-1]["c"]
+            ema = c if ema is None else ema + alpha * (c - ema)
+            bars.append({"h": max(x["h"] for x in tri), "l": min(x["l"] for x in tri), "c": c,
+                         "vwap": vw[3 * j + 2], "ema": ema, "end": 3 * j + 2, "warm": n >= 1})
+        out[d] = bars
+    return out
+
+
+def _above(b, setup, long):
+    """Is the 15-minute bar's close on the long (or short) side of the indicator(s)?"""
+    tests = []
+    if setup in ("vwap", "vwap_ema"):
+        tests.append(b["c"] > b["vwap"] if long else b["c"] < b["vwap"])
+    if setup in ("ema9", "vwap_ema"):
+        tests.append(b["c"] > b["ema"] if long else b["c"] < b["ema"])
+    return all(tests)
+
+
+def find_signal(bars, setup, side, last_entry):
+    """First fresh cross: this 15-minute bar is on the side, the one before it was not.
+    Returns (end slot, long, bar high, bar low) or None."""
+    for j in range(1, len(bars)):
+        b, prev = bars[j], bars[j - 1]
+        if not b["warm"] or b["end"] > last_entry:
+            continue
+        for long in (True, False):
+            if side == ("short" if long else "long"):
+                continue
+            if _above(b, setup, long) and not _above(prev, setup, long):
+                return b["end"], long, b["h"], b["l"]
+    return None
+
+
+def run_session(sym, date, D, p, ind=None):
+    """The rule on one full session -> a trade dict or None. ind: indicators() of the symbol,
+    needed for every setup but orb."""
     last_entry = slot_closing_by(clock_min(p["entry_until"], "entry_until"))
     flat = slot_closing_by(clock_min(p["flat_by"], "flat_by"))
     k, long = None, None
-    for i in range(n, min(last_entry, SESSION_BARS - 1) + 1):
-        c = D[i]["c"]
-        if p["side"] in ("long", "both") and c > oh:
-            k, long = i, True
-            break
-        if p["side"] in ("short", "both") and c < ol:
-            k, long = i, False
-            break
+    if p["setup"] == "orb":
+        n = p["or_minutes"] // 5
+        oh, ol = tm.opening_range(D, n)
+        for i in range(n, min(last_entry, SESSION_BARS - 1) + 1):
+            c = D[i]["c"]
+            if p["side"] in ("long", "both") and c > oh:
+                k, long = i, True
+                break
+            if p["side"] in ("short", "both") and c < ol:
+                k, long = i, False
+                break
+    else:
+        sig = find_signal(ind[date], p["setup"], p["side"], last_entry)
+        if sig:
+            k, long, oh, ol = sig
     if k is None:
         return None
     if p["fill"] == "next_open":
@@ -428,8 +491,9 @@ def backtest(data, raw_params):
         coverage[sym] = {"sessions": len(sessions),
                          "from": sessions[0][0] if sessions else None,
                          "to": sessions[-1][0] if sessions else None}
+        ind = indicators(sessions) if p["setup"] != "orb" else None
         for d, D in sessions:
-            t = run_session(sym, d, D, p)
+            t = run_session(sym, d, D, p, ind)
             if t is None:
                 continue
             (skipped if "skipped" in t else trades).append(t)
@@ -485,18 +549,40 @@ def sweep(data, raw_params, target_rs=None, stop_rules=None):
             sessions[sym] = data.sessions(sym)
         except AppError:
             sessions[sym] = []
+    inds = {sym: indicators(ss) if base["setup"] != "orb" else None for sym, ss in sessions.items()}
     cells = []
     for rule in stop_rules:
         for tr in target_rs:
             p = dict(base, stop_rule=rule, target_r=tr)
             ts = [t for sym in base["symbols"] for d, D in sessions[sym]
-                  for t in [run_session(sym, d, D, p)] if t and "skipped" not in t]
+                  for t in [run_session(sym, d, D, p, inds[sym])] if t and "skipped" not in t]
             s = summarize(ts, base["account"])
             s.pop("equity", None)
             cells.append(dict(s, stop_rule=rule, target_r=tr))
     return {"params": base, "target_rs": target_rs, "stop_rules": stop_rules, "cells": cells,
             "note": ("You tried %d combinations. The best one looks better than it is: pick a rule for a "
                      "reason, then check it on data it has not seen." % len(cells))}
+
+
+def compare(data, raw_params, setups=None):
+    """The same settings, one run per setup, on the same data."""
+    setups = list(setups or SETUPS)
+    for x in setups:
+        if x not in SETUPS:
+            raise AppError("unknown setup %r" % x)
+    rows, errors = [], []
+    for st in setups:
+        p = dict(raw_params or {}, setup=st)
+        if st != "orb" and p.get("stop_rule") in (None, "", "or_mid", "or_far"):
+            p["stop_rule"] = "bar"
+        r = backtest(data, p)
+        errors = errors or r["errors"]
+        s = r["summary"]
+        rows.append({"setup": st, "summary": {k: v for k, v in s.items() if k != "equity"},
+                     "equity": s.get("equity", [r["params"]["account"]]), "params": r["params"]})
+    return {"rows": rows, "errors": errors,
+            "note": ("Same tickers, same days, same stop distance logic, target, costs and size. "
+                     "Tied results on few trades mean nothing. Not financial advice.")}
 
 
 # ---------------------------------------------------------------- time machine

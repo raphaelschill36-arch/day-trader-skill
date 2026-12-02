@@ -67,6 +67,47 @@ class Backtest(unittest.TestCase):
         self.assertIn("verdict", r)
 
 
+class Indicators(unittest.TestCase):
+    def test_vwap_and_ema_by_hand(self):
+        sess = data().sessions("TSLA")
+        ind = engine.indicators(sess)
+        d, D = sess[1]
+        first = ind[d][0]
+        tri = D[0:3]
+        pv = sum((b["h"] + b["l"] + b["c"]) / 3 * b["v"] for b in tri)
+        vol = sum(b["v"] for b in tri)
+        self.assertAlmostEqual(first["vwap"], pv / vol, places=6)     # VWAP restarts every session
+        self.assertEqual(first["c"], tri[-1]["c"])
+        prev = ind[sess[0][0]][-1]["ema"]
+        self.assertAlmostEqual(first["ema"], prev + 0.2 * (first["c"] - prev), places=6)
+        self.assertFalse(ind[sess[0][0]][5]["warm"])                  # the first session only warms up
+        self.assertTrue(first["warm"])
+
+    def test_signal_is_a_fresh_cross_on_a_closed_bar(self):
+        for d, D in data().sessions("TSLA"):
+            bars = engine.indicators([(d, D)])[d]
+        mk = lambda c, vw, em, end: {"h": c + 1, "l": c - 1, "c": c, "vwap": vw, "ema": em, "end": end, "warm": True}
+        bars = [mk(9, 10, 10, 2), mk(11, 10, 10, 5), mk(12, 10, 10, 8)]
+        sig = engine.find_signal(bars, "vwap_ema", "long", 77)
+        self.assertEqual(sig[:2], (5, True))                          # bar 1 crosses, bar 2 is no new cross
+        self.assertIsNone(engine.find_signal(bars, "vwap_ema", "long", 4))   # not before the bar has closed
+        self.assertIsNone(engine.find_signal(bars, "vwap_ema", "short", 77))
+        both = [mk(11, 10, 12, 2), mk(13, 10, 12, 5)]                 # above VWAP, EMA still above price, then both
+        self.assertEqual(engine.find_signal(both, "vwap_ema", "long", 77)[0], 5)
+        self.assertEqual(engine.find_signal(both, "vwap", "long", 77), None)  # already above VWAP on bar 0
+
+    def test_setups_backtest_and_compare(self):
+        for st in ("vwap", "ema9", "vwap_ema"):
+            r = engine.backtest(data(), {"symbols": "TSLA", "setup": st, "side": "both", "stop_rule": "bar"})
+            self.assertGreater(r["summary"]["trades"], 0, st)
+            for t in r["trades"]:
+                self.assertLess(t["stop"], t["entry"]) if t["side"] == "long" else self.assertGreater(t["stop"], t["entry"])
+        c = engine.compare(data(), {"symbols": "TSLA", "side": "both", "entry_until": "14:00"})
+        self.assertEqual([x["setup"] for x in c["rows"]], list(engine.SETUPS))
+        with self.assertRaises(engine.AppError):
+            engine.backtest(data(), {"setup": "macd"})
+
+
 class Paper(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()

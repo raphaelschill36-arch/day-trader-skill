@@ -68,14 +68,15 @@ document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
   b.classList.add("on"); $("#" + b.dataset.tab).classList.add("on");
   if (b.dataset.tab === "paper") loadPaper();
   if (b.dataset.tab === "sweep") runSweep();
+  if (b.dataset.tab === "cmp") runCompare();
 });
 
 // ---- backtest
 let D = {};
 function paramFields(form, p) {
   fields(form, [
-    ["symbols", "Ticker (Komma)", p.symbols.join(",")], ["side", "Richtung", p.side, ["long", "short", "both"]],
-    ["or_minutes", "Opening Range (Min)", p.or_minutes], ["stop_rule", "Stop", p.stop_rule, ["or_mid", "or_far", "pct"]],
+    ["symbols", "Ticker (Komma)", p.symbols.join(",")], ["setup", "Setup", p.setup, ["orb", "vwap", "ema9", "vwap_ema"]], ["side", "Richtung", p.side, ["long", "short", "both"]],
+    ["or_minutes", "Opening Range (Min)", p.or_minutes], ["stop_rule", "Stop", p.stop_rule, ["or_mid", "or_far", "bar", "pct"]],
     ["stop_pct", "Stop % (bei pct)", p.stop_pct], ["target_r", "Ziel (R)", p.target_r],
     ["entry_until", "Einstieg bis", p.entry_until], ["flat_by", "Flat bis", p.flat_by],
     ["fill", "Fill", p.fill, ["close", "next_open"]], ["gap_fills", "Gap-Fills", String(p.gap_fills), ["true", "false"]],
@@ -122,6 +123,26 @@ async function runSweep() {
       + r.stop_rules.map(rule => "<tr><td>" + rule + "</td>" + r.target_rs.map(t => { const c = cell(rule, t); return '<td class="' + (c.trades ? sgn(c.avg_R) : "mute") + '">' + (c.trades ? f2(c.avg_R) + "<br><span class=mute>" + pc(c.win_rate) + ", " + c.trades + "</span>" : "-") + "</td>"; }).join("") + "</tr>").join("")
       + '</table><p class="hint">Zelle: Ø R netto, darunter Trefferquote und Trades. '
       + (best ? "Beste Zelle: " + best.stop_rule + " / " + best.target_r + "R mit " + f2(best.avg_R) + " R. " : "") + esc(r.note) + "</p>";
+  } catch (x) { fail(out, x); }
+}
+
+// ---- indicator comparison
+const SETUP_NAME = {orb: "Opening Range", vwap: "VWAP-Kreuzung", ema9: "9er EMA-Kreuzung", vwap_ema: "VWAP + 9er EMA"};
+const SERIES = ["#5aa0ff", "#e5a23c", "#2fbf71", "#c06cf0"];
+async function runCompare() {
+  const out = $("#cmp-out"); out.innerHTML = '<p class="hint">Rechne vier Varianten ...</p>';
+  try {
+    const r = await api("/api/compare", {params: read($("#bt-form"))});
+    const W = 900, H = 240, L = 56, T = 10, B = 22, all = [].concat(...r.rows.map(x => x.equity));
+    const lo = Math.min(...all), hi = Math.max(...all), pad = (hi - lo) * .08 || 1, a = lo - pad, b = hi + pad, n = Math.max(...r.rows.map(x => x.equity.length));
+    const X = i => L + (W - L - 10) * (n < 2 ? .5 : i / (n - 1)), Y = v => T + (H - T - B) * (1 - (v - a) / (b - a));
+    let g = ""; for (let i = 0; i <= 4; i++) { const v = a + (b - a) * i / 4; g += '<line x1="' + L + '" x2="' + (W - 10) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="var(--line)"/><text x="4" y="' + (Y(v) + 3) + '">' + v.toFixed(0) + "</text>"; }
+    g += r.rows.map((x, k) => '<polyline fill="none" stroke="' + SERIES[k] + '" stroke-width="2" points="' + x.equity.map((v, i) => X(i).toFixed(1) + "," + Y(v).toFixed(1)).join(" ") + '"/>').join("");
+    out.innerHTML = r.errors.map(x => '<div class="err">' + esc(x.symbol + ": " + x.error) + "</div>").join("")
+      + "<table><tr><th>Setup</th><th>Trades</th><th>Quote</th><th>Ø R netto</th><th>Ø R vor Kosten</th><th>Netto</th><th>Max. DD</th><th>Profit-F.</th></tr>"
+      + r.rows.map((x, k) => { const s = x.summary; return s.trades ? '<tr><td><span style="color:' + SERIES[k] + '">&#9632;</span> ' + SETUP_NAME[x.setup] + "</td><td>" + s.trades + "</td><td>" + pc(s.win_rate) + '</td><td class="' + sgn(s.avg_R) + '">' + f2(s.avg_R) + '</td><td class="' + sgn(s.avg_R_ideal) + '">' + f2(s.avg_R_ideal) + '</td><td class="' + sgn(s.net) + '">' + usd(s.net) + "</td><td>" + usd(-s.max_drawdown_usd) + "</td><td>" + (s.profit_factor == null ? "-" : s.profit_factor) + "</td></tr>" : "<tr><td>" + SETUP_NAME[x.setup] + '</td><td colspan="7" class="mute">keine Trades</td></tr>'; }).join("")
+      + '</table><h3>Equity-Kurven</h3><svg viewBox="0 0 ' + W + " " + H + '">' + g + "</svg>"
+      + '<p class="hint">' + r.rows.map((x, k) => '<span style="color:' + SERIES[k] + '">&#9632;</span> ' + SETUP_NAME[x.setup]).join(" &nbsp; ") + "<br>" + esc(r.note) + "</p>";
   } catch (x) { fail(out, x); }
 }
 
