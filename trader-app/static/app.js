@@ -141,6 +141,7 @@ $("#tm-form").onsubmit = async e => {
 function paperForm(sym) {
   fields($("#pp-form"), [["broker", "Ziel", D.info && D.info.alpaca ? "alpaca" : "lokal", ["lokal", "alpaca"]], ["symbol", "Ticker", sym || "TSLA"], ["side", "Seite", "buy", ["buy", "sell"]], ["type", "Typ", "market", ["market", "limit"]], ["limit", "Limit", ""], ["qty", "Stück", "1"], ["stop", "Stop", ""], ["target", "Ziel", ""], ["flat_by", "Flat bis", "15:55"]]);
   $("#pp-form .go").textContent = "Prüfen";
+  $("#pp-chart-btn").onclick = loadChart;
 }
 async function loadAlpaca() {
   const el = $("#pp-alpaca"); if (!D.info || !D.info.alpaca) { el.innerHTML = '<p class="hint">Alpaca Paper aus: ALPACA_KEY_ID und ALPACA_SECRET_KEY setzen und die App neu starten.</p>'; return; }
@@ -164,6 +165,40 @@ async function loadPaper() {
           + (o.status === "open" ? '<button class="sm" data-act="close" data-id="' + o.id + '">Schließen</button>' : o.status === "pending" ? '<button class="sm" data-act="cancel" data-id="' + o.id + '">Abbrechen</button>' : "") + "</td></tr>").join("") + "</table></div>" : '<p class="hint">Noch keine Orders.</p>');
     out.querySelectorAll("button[data-act]").forEach(b => b.onclick = async () => { try { await api("/api/paper/" + b.dataset.act, {id: b.dataset.id}); } catch (x) { fail(out, x); return; } loadPaper(); });
   } catch (x) { fail(out, x); }
+}
+
+// ---- order by chart: click above the price for the target, below it for the stop
+let CH = null;
+function drawChart() {
+  const c = CH, el = $("#pp-chart"), W = 900, H = 320, L = 52, R = 100, T = 10, B = 22, N = 78;
+  const hi = Math.max(...c.bars.map(b => b.h), c.target || 0), lo = Math.min(...c.bars.map(b => b.l), c.stop || 1e9);
+  const pad = (hi - lo) * .06 || 1, a = lo - pad, b = hi + pad;
+  const x = i => L + (W - L - R) * (i + .5) / N, y = v => T + (H - T - B) * (1 - (v - a) / (b - a)), bw = (W - L - R) / N * .6;
+  let g = "";
+  for (let i = 0; i <= 4; i++) { const v = a + (b - a) * i / 4; g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="var(--line)"/><text x="4" y="' + (y(v) + 3) + '">' + v.toFixed(2) + "</text>"; }
+  g += '<rect x="' + (x(0) - bw) + '" y="' + T + '" width="' + (x(2) - x(0) + 2 * bw) + '" height="' + (H - T - B) + '" fill="var(--acc)" opacity=".08"/><text x="' + L + '" y="' + (T + 10) + '">Opening Range</text>';
+  c.bars.forEach(k => { const up = k.c >= k.o, col = up ? "var(--up)" : "var(--dn)";
+    g += '<line x1="' + x(k.i) + '" x2="' + x(k.i) + '" y1="' + y(k.h) + '" y2="' + y(k.l) + '" stroke="' + col + '"/><rect x="' + (x(k.i) - bw / 2) + '" y="' + y(Math.max(k.o, k.c)) + '" width="' + bw + '" height="' + Math.max(1, Math.abs(y(k.o) - y(k.c))) + '" fill="' + col + '"/>'; });
+  [["entry", "var(--mute)", "Einstieg"], ["stop", "var(--dn)", "Stop"], ["target", "var(--up)", "Ziel"]].forEach(([k, col, t]) => { if (c[k]) g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(c[k]) + '" y2="' + y(c[k]) + '" stroke="' + col + '" stroke-width="1.5" stroke-dasharray="6 3"/><text x="' + (W - R + 3) + '" y="' + (y(c[k]) + 3) + '" style="fill:' + col + '">' + t + " " + c[k].toFixed(2) + "</text>"; });
+  [0, 12, 24, 36, 48, 60, 72].forEach(i => g += '<text x="' + x(i) + '" y="' + (H - 6) + '" text-anchor="middle">' + ["9:30", "10:30", "11:30", "12:30", "13:30", "14:30", "15:30"][i / 12] + "</text>");
+  const risk = c.entry && c.stop ? Math.abs(c.entry - c.stop) : 0, qty = risk ? Math.max(0, Math.floor(c.maxLoss / risk)) : 0;
+  el.innerHTML = '<svg id="cv" viewBox="0 0 ' + W + " " + H + '" style="cursor:crosshair">' + g + "</svg>"
+    + '<p class="hint">Klick über dem Kurs setzt das Ziel, unter dem Kurs den Stop. ' + (risk ? "Risiko pro Aktie " + f2(risk) + ", bei " + usd(c.maxLoss) + " max. Verlust passen " + qty + " Stück. " : "") + "Gezeigt: " + c.symbol + " am " + c.date + ", Einstieg = letzter Kurs.</p>";
+  const f = $("#pp-form").elements;
+  f.symbol.value = c.symbol; if (c.stop) f.stop.value = c.stop.toFixed(2); if (c.target) f.target.value = c.target.toFixed(2); if (qty) f.qty.value = qty;
+  $("#cv").onclick = ev => { const r = ev.currentTarget.getBoundingClientRect(), vy = (ev.clientY - r.top) / r.height * H, v = a + (b - a) * (1 - (vy - T) / (H - T - B));
+    if (v < c.entry) c.stop = Math.round(v * 100) / 100; else c.target = Math.round(v * 100) / 100; drawChart(); };
+}
+async function loadChart() {
+  const el = $("#pp-chart"), sym = $("#pp-form").elements.symbol.value || "TSLA";
+  try {
+    const d = await api("/api/bars?symbol=" + encodeURIComponent(sym)), s = await api("/api/paper");
+    if (!d.bars.length) throw new Error("keine Kerzen für " + sym);
+    const last = d.bars[d.bars.length - 1].c, orb = d.bars.slice(0, 3), mid = (Math.max(...orb.map(b => b.h)) + Math.min(...orb.map(b => b.l))) / 2;
+    const stop = Math.round(Math.min(mid, last - .01) * 100) / 100, risk = last - stop;
+    CH = {symbol: d.symbol, date: d.date, bars: d.bars, entry: Math.round(last * 100) / 100, stop, target: Math.round((last + risk) * 100) / 100, maxLoss: +s.limits.max_loss_per_trade_usd};
+    drawChart();
+  } catch (x) { fail(el, x); }
 }
 let pending = null;
 $("#pp-form").onsubmit = async e => {
