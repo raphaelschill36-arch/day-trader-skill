@@ -252,7 +252,7 @@ function headline() {
   $("#subline").textContent = (ready.length ? "Kaufbereit nach Regel: " + ready.join(", ") + ". " : "Zurzeit erfüllt kein Sektor alle Prüfpunkte. ") + "Am schwächsten: " + bot.name + " (" + pp(bot.rel20 * 100) + " auf einem Monat, " + Q[bot.rrg.quadrant][1].toLowerCase() + ").";
   const b = S.data.benchmark;
   $("#kicker").textContent = "SPY " + pct(b.ret60) + " in 3 Monaten · " + pct(b.dist200) + " zum 200er EMA";
-  $("#asof").textContent = "Stand " + dayY(S.data.asof);
+  $("#asof").textContent = "Kurse vom " + dayY(S.data.asof) + ", abgerufen " + new Date(S.data.fetched).toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"}) + " Uhr";
 }
 async function start() {
   try { S.data = await api("/api/sectors"); }
@@ -270,6 +270,7 @@ async function start() {
   render(0); tween(S.N - 1, 2800);
   $("#play").onclick = () => { if (S.playing) { cancelAnimationFrame(S.raf); setPlaying(false); } else tween(S.N - 1, S.t >= S.N - 1.01 ? (S.t = 0, render(0), 2800) : 1800); };
   $("#weeks").oninput = e => { cancelAnimationFrame(S.raf); setPlaying(false); render(+e.target.value); };
+  $("#refresh").onclick = async e => { e.target.disabled = true; e.target.textContent = "Lade ..."; try { await api("/api/sectors?fresh=1"); } catch (x) {} location.reload(); };
   $("#proof-strong").onclick = () => runProof("stark"); $("#proof-mid").onclick = () => runProof("mittel");
   let lastW = $("#map").parentNode.clientWidth, rz = 0;
   new ResizeObserver(() => { clearTimeout(rz); rz = setTimeout(() => { const w = $("#map").parentNode.clientWidth; if (Math.abs(w - lastW) > 12) { lastW = w; buildMap(); render(S.t); if (S.sel) S.bub[S.sel].g.setAttribute("aria-pressed", "true"); } }, 120); }).observe($("#map").parentNode);

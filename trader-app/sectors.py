@@ -130,14 +130,32 @@ class Daily(object):
                     raise AppError("could not reach Yahoo: %s" % getattr(e, "reason", e))
         raise AppError("Yahoo answered HTTP %s for %s (rate limit?). Try again in a minute." % (last, sym))
 
+    def drop(self):
+        """Forget everything cached, so the next read fetches fresh quotes."""
+        self.mem.clear()
+        if self.cache_dir and os.path.isdir(self.cache_dir):
+            for f in os.listdir(self.cache_dir):
+                if f.endswith("d1.json.gz") or f.endswith("1d.json.gz"):
+                    try:
+                        os.remove(os.path.join(self.cache_dir, f))
+                    except OSError:
+                        pass
+
     def bars(self, sym):
         """{'dates': [...], 'c': [...]} oldest first, no gaps in the series (None closes dropped)."""
         try:
             res = json.loads(self._text(sym))["chart"]["result"][0]
             stamps = res["timestamp"]
-            closes = res["indicators"]["quote"][0]["close"]
+            closes = list(res["indicators"]["quote"][0]["close"])
         except (KeyError, IndexError, TypeError, ValueError):
             raise AppError("no daily chart for %s" % sym)
+        # After the close Yahoo can leave today's bar without a close while the quote already holds the
+        # day's last price: use that price for today's bar instead of silently dropping the whole day.
+        meta = res.get("meta") or {}
+        live, live_t = meta.get("regularMarketPrice"), meta.get("regularMarketTime")
+        if stamps and closes and closes[-1] is None and isinstance(live, (int, float)) and isinstance(live_t, (int, float)):
+            if datetime.datetime.utcfromtimestamp(stamps[-1]).date() == datetime.datetime.utcfromtimestamp(live_t).date():
+                closes[-1] = float(live)
         dates, c = [], []
         for ts, x in zip(stamps, closes):
             if x is None:
@@ -309,7 +327,7 @@ def overview(daily, risk_usd=50.0):
         st["signal"] = etf_signal(st, risk_usd)
         rows.append(st)
     spy = chart_state(bench)
-    return {"asof": bench["dates"][-1], "benchmark": dict(spy, etf=BENCH), "sectors": rows, "errors": errors,
+    return {"asof": bench["dates"][-1], "fetched": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"), "benchmark": dict(spy, etf=BENCH), "sectors": rows, "errors": errors,
             "note": "RRG vereinfacht: wöchentliche relative Stärke gegen SPY, nicht die geschützte JdK-Formel."}
 
 

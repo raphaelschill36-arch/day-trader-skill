@@ -261,6 +261,24 @@ class Sectors(unittest.TestCase):
             self.assertGreaterEqual(t["R"], -3.0)                      # a close-based stop can overshoot on a big down day
         shutil.rmtree(tmp)
 
+    def test_todays_bar_without_a_close_uses_the_live_price(self):
+        tmp = tempfile.mkdtemp()
+        fake_chart(os.path.join(tmp, "SPY-2y1d.json"), [100 + i * 0.1 for i in range(80)])
+        p = os.path.join(tmp, "SPY-2y1d.json")
+        doc = json.load(open(p))
+        res = doc["chart"]["result"][0]
+        res["indicators"]["quote"][0]["close"][-1] = None             # Yahoo after the close: today's bar is empty
+        res["meta"]["regularMarketPrice"] = 123.45
+        res["meta"]["regularMarketTime"] = res["timestamp"][-1] + 3600
+        json.dump(doc, open(p, "w"))
+        b = sectors.Daily(engine.Data(offline=tmp)).bars("SPY")
+        self.assertEqual(b["c"][-1], 123.45)
+        self.assertEqual(len(b["c"]), 80)                             # the day is not dropped
+        res["meta"]["regularMarketTime"] = res["timestamp"][-1] + 3 * 86400     # a quote from another day: do not use it
+        json.dump(doc, open(p, "w"))
+        self.assertEqual(len(sectors.Daily(engine.Data(offline=tmp)).bars("SPY")["c"]), 79)
+        shutil.rmtree(tmp)
+
     def test_tendency_and_overview(self):
         self.assertEqual(sectors.tendency(0.01, 0.02, -0.05), "Rotation rein")
         self.assertEqual(sectors.tendency(-0.01, -0.02, 0.05), "Rotation raus")

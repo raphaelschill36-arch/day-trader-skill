@@ -48,6 +48,8 @@ class App(object):
         if path == "/api/pipeline":
             return engine.import_pipeline(self.trader_dir)
         if path == "/api/sectors":
+            if one("fresh"):
+                self.daily.drop()
             return sectors.overview(self.daily, float(self.paper.load()["limits"]["max_loss_per_trade_usd"]))
         if path == "/api/rotation-backtest":
             lim = self.paper.load()["limits"]
