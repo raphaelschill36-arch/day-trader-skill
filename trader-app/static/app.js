@@ -150,7 +150,7 @@ function secBars(rows, key, bench) {
   return '<svg viewBox="0 0 ' + W + " " + H + '">' + g + "</svg>";
 }
 function secRrg(rows) {
-  const W = 560, H = 440, L = 40, T = 14, B = 30, R = 14, pts = [].concat(...rows.filter(r => r.rrg).map(r => r.rrg.tail));
+  const W = 560, H = 440, L = 40, T = 14, B = 30, R = 14, pts = [].concat(...rows.filter(r => r.rrg).map(r => r.rrg.tail.slice(-5)));
   const rs = pts.map(p => p[0]).concat(100), ms = pts.map(p => p[1]).concat(100), pad = .6;
   const rx = Math.max(Math.abs(Math.min(...rs) - 100), Math.abs(Math.max(...rs) - 100)) + pad, ry = Math.max(Math.abs(Math.min(...ms) - 100), Math.abs(Math.max(...ms) - 100)) + pad;
   const X = v => L + (W - L - R) * (v - (100 - rx)) / (2 * rx), Y = v => T + (H - T - B) * (1 - (v - (100 - ry)) / (2 * ry));
@@ -158,7 +158,7 @@ function secRrg(rows) {
   g += '<line x1="' + X(100) + '" x2="' + X(100) + '" y1="' + T + '" y2="' + (H - B) + '" stroke="var(--line)"/><line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(100) + '" y2="' + Y(100) + '" stroke="var(--line)"/>'
     + '<text x="' + ((L + W - R) / 2) + '" y="' + (H - 8) + '" text-anchor="middle">Relative Stärke gegen SPY &rarr;</text><text transform="translate(12 ' + ((T + H - B) / 2) + ') rotate(-90)" text-anchor="middle">Momentum &rarr;</text>';
   rows.filter(r => r.rrg).forEach(r => {
-    const t = r.rrg.tail, col = QCOL[r.rrg.quadrant], last = t[t.length - 1];
+    const t = r.rrg.tail.slice(-5), col = QCOL[r.rrg.quadrant], last = t[t.length - 1];
     g += '<g class="pickbar" data-etf="' + r.etf + '" style="cursor:pointer"><polyline fill="none" stroke="' + col + '" stroke-width="1.5" opacity=".55" points="' + t.map(p => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join(" ") + '"/>'
       + t.slice(0, -1).map(p => '<circle cx="' + X(p[0]) + '" cy="' + Y(p[1]) + '" r="2" fill="' + col + '" opacity=".5"/>').join("")
       + '<circle cx="' + X(last[0]) + '" cy="' + Y(last[1]) + '" r="' + (SEC.pick === r.etf ? 8 : 6) + '" fill="' + col + '"/><text x="' + (X(last[0]) + 9) + '" y="' + (Y(last[1]) + 4) + '" style="fill:var(--fg);font-size:11px;font-weight:600">' + r.etf + "</text></g>";

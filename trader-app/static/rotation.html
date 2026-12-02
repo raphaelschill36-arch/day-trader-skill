@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Gezeiten</title>
+<link rel="stylesheet" href="/rot.css">
+</head>
+<body>
+<a class="skip" href="#rank">Zur Rangliste springen</a>
+<div id="shell">
+<header class="top">
+  <div class="brand"><svg viewBox="0 0 32 20" aria-hidden="true"><path d="M1 12c4-8 7-8 11 0s7 8 11 0 6-6 8-4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg><span>Gezeiten</span></div>
+  <div class="asof" id="asof" aria-live="polite"></div>
+</header>
+<main id="main">
+  <section class="hero" aria-labelledby="headline">
+    <p class="kicker" id="kicker">Sektor-Rotation</p>
+    <h1 id="headline">Lade die elf Sektoren ...</h1>
+    <p class="sub" id="subline"></p>
+  </section>
+
+  <section class="stage">
+    <div class="card map-card">
+      <div class="card-head">
+        <h2>Rotation</h2>
+        <p class="hint" id="map-hint">Relative Stärke gegen SPY und ihr Momentum, Woche für Woche (3-Wochen-Mittel).</p>
+      </div>
+      <svg id="map" viewBox="0 0 720 540" role="group" aria-label="Rotationskarte der elf Sektoren"></svg>
+      <p class="readout" id="readout" aria-live="off">Wähle einen Sektor.</p>
+    </div>
+
+    <div class="card rank-card" id="rank-card">
+      <div class="card-head">
+        <h2 id="rank-title">Rangliste</h2>
+        <p class="hint" id="rank-sub"></p>
+      </div>
+      <ol id="rank" class="rank" aria-labelledby="rank-title"></ol>
+    </div>
+  </section>
+
+  <section class="ready" aria-labelledby="ready-title">
+    <div class="sect-head">
+      <h2 id="ready-title">Kaufbereit nach Regel</h2>
+      <p class="hint">Sechs Prüfpunkte, alle gegen SPY gemessen. Ein Vorschlag nach einer Regel, kein Rat und keine Prognose.</p>
+    </div>
+    <div id="ready-list" class="ready-list"></div>
+  </section>
+
+  <section class="proof" aria-labelledby="proof-title">
+    <div class="sect-head">
+      <h2 id="proof-title">Hat die Regel funktioniert?</h2>
+      <p class="hint">Dieselben Prüfpunkte, Tag für Tag auf vier Jahren Schlusskursen durchgespielt, ohne in die Zukunft zu schauen.</p>
+    </div>
+    <div class="proof-actions">
+      <button class="btn" id="proof-strong" type="button">Test starten</button>
+      <button class="btn ghost" id="proof-mid" type="button">auch mittlere Signale</button>
+    </div>
+    <div id="proof-out" class="proof-out"></div>
+  </section>
+
+  <footer class="foot">Kein Finanzrat. Die Auswertung zeigt, was eine Regel getan hat, nicht, was sie tun wird. Quellen: Yahoo Finance (Kurse), State Street (Holdings).</footer>
+</main>
+</div>
+
+<nav class="dock glass" id="dock" aria-label="Zeitachse und Zeitraum">
+  <button class="icon-btn" id="play" type="button" aria-label="Rotation abspielen">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-ico" d="M8 5v14l11-7z" fill="currentColor"/></svg>
+  </button>
+  <div class="scrub">
+    <label for="weeks" class="sr">Woche</label>
+    <input id="weeks" type="range" min="0" max="25" step="1" value="25">
+    <output id="week-label" for="weeks"></output>
+  </div>
+  <div class="seg" role="radiogroup" aria-label="Zeitraum der Rangliste" id="periods"></div>
+</nav>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden tabindex="-1">
+  <div class="sheet-grab" aria-hidden="true"></div>
+  <button class="close" id="sheet-close" type="button" aria-label="Schließen">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg>
+  </button>
+  <div id="sheet-body"></div>
+</aside>
+<script src="/rot.js"></script>
+</body>
+</html>

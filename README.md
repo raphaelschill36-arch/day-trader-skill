@@ -82,6 +82,12 @@ only, bound to 127.0.0.1, paper trading only: there is no broker code in it.
 python3 trader-app/server.py --open        # http://127.0.0.1:8765
 ```
 
+The start page is **Gezeiten**, a read-only view of the sector rotation: an animated
+rotation map of the eleven sector ETFs (press play to replay the last half year), a
+ranking by period, the buy-ready ETFs with an entry and exit plan, and a four-year test
+of the rule. Click a sector for its checks and its single stocks. Backtest, parameter
+comparison, time machine and paper account live at `/trader`.
+
 - **Backtest**: the opening-range breakout over the last 60 sessions of one or
   many tickers. Long, short or both; stop at the range midpoint, the far side
   or a percent; target in R; entry window and flat-by time. Costs are in:

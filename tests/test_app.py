@@ -379,6 +379,9 @@ class Http(unittest.TestCase):
     def test_page_and_api(self):
         code, body = self.req("/")
         self.assertEqual(code, 200)
+        self.assertIn("Gezeiten".encode(), body)
+        code, body = self.req("/trader")
+        self.assertEqual(code, 200)
         self.assertIn(b"PAPER", body)
         code, body = self.req("/api/backtest", {"symbols": "TSLA"})
         self.assertEqual(code, 200)

@@ -192,8 +192,10 @@ def make_handler(app, port):
                 return
             u = urlparse(self.path)
             if u.path in ("/", "/index.html"):
+                return self._file("rotation.html", "text/html")
+            if u.path == "/trader":
                 return self._file("index.html", "text/html")
-            if u.path in ("/app.js", "/app.css"):
+            if u.path in ("/app.js", "/app.css", "/rot.js", "/rot.css"):
                 return self._file(u.path[1:], "text/javascript" if u.path.endswith("js") else "text/css")
             try:
                 self._send(200, app.get(u.path, parse_qs(u.query)))
@@ -253,6 +255,7 @@ def main(argv=None):
                 time.sleep(30)
         threading.Thread(target=loop, daemon=True).start()
     print("alpaca paper: %s" % ("keys found" if app.broker.configured else "no keys (ALPACA_KEY_ID, ALPACA_SECRET_KEY)"))
+    print("Rotation: %s   Backtest und Paper-Handel: %s/trader" % (url, url))
     print("trader-app on %s  (paper trading only, Ctrl+C stops it)" % url)
     if a.open:
         webbrowser.open(url)

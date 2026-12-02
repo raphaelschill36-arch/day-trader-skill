@@ -164,10 +164,10 @@ def weekly(b):
     return out
 
 
-def rrg(sector, bench, n=10, m=5, tail=5):
+def rrg(sector, bench, n=10, m=5, tail=26):
     """Simplified relative rotation: RS = sector / benchmark on weekly closes.
     ratio = 100 * RS / average(RS, n weeks); momentum = 100 * ratio / average(ratio, m weeks).
-    Returns [(ratio, momentum), ...] for the last `tail` weeks, or None."""
+    Returns [(ratio, momentum, week's last trading day), ...] for the last `tail` weeks, or None."""
     ws, wb = weekly(sector), weekly(bench)
     keys = sorted(k for k in ws if k in wb)
     rs = [ws[k][1] / wb[k][1] for k in keys]
@@ -176,10 +176,11 @@ def rrg(sector, bench, n=10, m=5, tail=5):
     ratio = [100.0 * rs[i] / (sum(rs[i - n + 1:i + 1]) / n) for i in range(n - 1, len(rs))]
     mom = [100.0 * ratio[i] / (sum(ratio[i - m + 1:i + 1]) / m) for i in range(m - 1, len(ratio))]
     ratio = ratio[m - 1:]
-    return [(round(r, 2), round(x, 2)) for r, x in zip(ratio[-tail:], mom[-tail:])]
+    days = [ws[k][0] for k in keys][n - 1 + m - 1:]
+    return [(round(r, 2), round(x, 2), d) for r, x, d in zip(ratio[-tail:], mom[-tail:], days[-tail:])]
 
 
-def quadrant(r, m):
+def quadrant(r, m, _day=None):
     return ("Leading" if m >= 100 else "Weakening") if r >= 100 else ("Improving" if m >= 100 else "Lagging")
 
 
@@ -304,7 +305,7 @@ def overview(daily, risk_usd=50.0):
         st["signal"] = None
         st.update(etf=etf, name=name, near200=st["dist200"] is not None and abs(st["dist200"]) <= 0.03,
                   rrg=tail and {"tail": tail, "ratio": tail[-1][0], "mom": tail[-1][1],
-                                "quadrant": quadrant(*tail[-1])})
+                                "quadrant": quadrant(*tail[-1][:2])})
         st["signal"] = etf_signal(st, risk_usd)
         rows.append(st)
     spy = chart_state(bench)
