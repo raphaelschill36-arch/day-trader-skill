@@ -33,6 +33,7 @@
     <div class="card map-card">
       <div class="card-head">
         <h2>Rotation</h2>
+        <p class="weeknow" id="wk-text" aria-hidden="true"></p>
         <p class="hint" id="map-hint">Relative Stärke gegen SPY und ihr Momentum, Woche für Woche (3-Wochen-Mittel).</p>
       </div>
       <svg id="map" viewBox="0 0 720 540" role="group" aria-label="Rotationskarte der elf Sektoren"></svg>
@@ -76,11 +77,14 @@
   <button class="icon-btn" id="play" type="button" aria-label="Rotation abspielen">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-ico" d="M8 5v14l11-7z" fill="currentColor"/></svg>
   </button>
+  <button class="step-btn" id="prev" type="button" aria-label="Eine Woche zurück"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <button class="step-btn" id="next" type="button" aria-label="Eine Woche vor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   <div class="scrub">
     <label for="weeks" class="sr">Woche</label>
     <input id="weeks" type="range" min="0" max="25" step="1" value="25">
     <output id="week-label" for="weeks"></output>
   </div>
+  <div class="seg" role="radiogroup" aria-label="Abspielgeschwindigkeit" id="speed"></div>
   <div class="seg" role="radiogroup" aria-label="Zeitraum der Rangliste" id="periods"></div>
 </nav>
 

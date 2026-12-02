@@ -17,7 +17,8 @@ const api = async (p) => { const r = await fetch(p), j = await r.json(); if (!r.
 const Q = {Leading: ["lead", "Führend"], Improving: ["impr", "Verbessernd"], Weakening: ["weak", "Nachlassend"], Lagging: ["lag", "Zurückliegend"]};
 const PERIODS = [["ret5", "1 W"], ["ret20", "1 M"], ["ret60", "3 M"], ["ret120", "6 M"], ["retytd", "YTD"]];
 const PNAME = {ret5: "1 Woche", ret20: "1 Monat", ret60: "3 Monate", ret120: "6 Monate", retytd: "seit Jahresanfang"};
-const S = {cache: {}, data: null, t: 0, N: 0, period: "ret60", sel: null, hover: null, raf: 0, playing: false, bub: {}, last: null};
+const SPEEDS = [["Langsam", 0.4], ["Normal", 1], ["Schnell", 4]];   // weeks per second
+const S = {speed: 0.4, cache: {}, data: null, t: 0, N: 0, period: "ret60", sel: null, hover: null, raf: 0, playing: false, bub: {}, last: null};
 
 // ---------------------------------------------------------------- map
 const M = {l: 52, r: 16, t: 18, b: 38};
@@ -41,11 +42,13 @@ function buildMap() {
   svg("line", {x1: M.l, x2: W - M.r, y1: y0, y2: y0, class: "grid-l"}, map);
   let t = svg("text", {x: (M.l + W - M.r) / 2, y: H - 10, "text-anchor": "middle", class: "axis-t"}, map); t.textContent = "Relative Stärke gegen SPY  →";
   t = svg("text", {transform: "translate(" + (M.l > 40 ? 14 : 10) + " " + ((M.t + H - M.b) / 2) + ") rotate(-90)", "text-anchor": "middle", class: "axis-t"}, map); t.textContent = "Momentum  →";
+  S.wk = $("#wk-text");
   mapG = svg("g", {}, map);
   S.bub = {};
   S.data.sectors.forEach(s => {
     const g = svg("g", {class: "bub", tabindex: 0, role: "button", "aria-pressed": "false"}, mapG);
     const tail = svg("polyline", {class: "tail"}, g);
+    const dots = []; for (let k = 0; k < 6; k++) dots.push(svg("circle", {r: 2.8, opacity: 0}, g));
     const body = svg("g", {}, g);
     if (s.signal.signal !== "keins") svg("circle", {class: "halo", r: 19, stroke: "var(--lead)"}, body);
     const core = svg("circle", {class: "core", r: 19}, body);
@@ -55,7 +58,7 @@ function buildMap() {
     g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openSheet(s.etf); } });
     g.addEventListener("pointerenter", () => hover(s.etf)); g.addEventListener("focus", () => hover(s.etf));
     g.addEventListener("pointerleave", () => hover(null)); g.addEventListener("blur", () => hover(null));
-    S.bub[s.etf] = {g, tail, body, core, s};
+    S.bub[s.etf] = {g, tail, dots, body, core, s};
   });
 }
 const lerp = (a, b, f) => a + (b - a) * f;
@@ -72,6 +75,7 @@ function render(t) {
     const b = S.bub[k], s = b.s, p = raw[k], pts = [], q = qOf(p[0], p[1]);
     for (let w = Math.max(0, i - 5); w <= i; w++) pts.push(X(s.rrg.tail[w][0]).toFixed(1) + "," + Y(s.rrg.tail[w][1]).toFixed(1));
     pts.push(pos[k][0].toFixed(1) + "," + pos[k][1].toFixed(1));
+    b.dots.forEach((c, n) => { const w = i - 5 + n; if (w < 0 || w > i) { c.setAttribute("opacity", 0); return; } c.setAttribute("cx", X(s.rrg.tail[w][0]).toFixed(1)); c.setAttribute("cy", Y(s.rrg.tail[w][1]).toFixed(1)); c.setAttribute("fill", "var(--" + Q[q][0] + ")"); c.setAttribute("opacity", (.25 + .15 * n).toFixed(2)); });
     b.tail.setAttribute("points", pts.join(" ")); b.tail.setAttribute("stroke", "var(--" + Q[q][0] + ")"); b.tail.setAttribute("opacity", ".5");
     b.body.setAttribute("transform", "translate(" + pos[k][0].toFixed(1) + " " + pos[k][1].toFixed(1) + ")");
     b.core.setAttribute("fill", "var(--" + Q[q][0] + ")");
@@ -79,14 +83,16 @@ function render(t) {
   });
   const w = Math.round(t);
   $("#weeks").value = w; $("#week-label").textContent = day(S.data.sectors[0].rrg.tail[w][2]);
+  S.wk.textContent = "Woche bis " + day(S.data.sectors[0].rrg.tail[w][2]) + "  (" + (w + 1) + "/" + S.N + ")";
+  $("#prev").disabled = w <= 0; $("#next").disabled = w >= S.N - 1;
   if (S.hover) hover(S.hover, true);
 }
-function tween(to, ms) {
+function tween(to, ms, linear) {
   cancelAnimationFrame(S.raf);
   if (reduce() || ms <= 0) { render(to); setPlaying(false); return; }
   const from = S.t, t0 = performance.now();
   const step = now => {
-    const f = Math.max(0, Math.min(1, (now - t0) / ms)), e = 1 - Math.pow(1 - f, 3);
+    const f = Math.max(0, Math.min(1, (now - t0) / ms)), e = linear ? f : 1 - Math.pow(1 - f, 3);
     render(lerp(from, to, e));
     if (f < 1) S.raf = requestAnimationFrame(step); else setPlaying(false);
   };
@@ -152,6 +158,18 @@ function buildPeriods() {
     b.setAttribute("aria-checked", String(k === S.period)); b.tabIndex = k === S.period ? 0 : -1;
     b.addEventListener("click", () => setPeriod(k));
     b.addEventListener("keydown", e => { const i = PERIODS.findIndex(p => p[0] === S.period); if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); const n = PERIODS[(i + (e.key === "ArrowRight" ? 1 : PERIODS.length - 1)) % PERIODS.length][0]; setPeriod(n); $('[data-k="' + n + '"]', box).focus(); } });
+    box.appendChild(b);
+  });
+}
+function buildSpeed(play) {
+  const box = $("#speed"); box.innerHTML = "";
+  SPEEDS.forEach(([l, v]) => {
+    const b = document.createElement("button"); b.type = "button"; b.setAttribute("role", "radio"); b.textContent = l; b.dataset.v = v;
+    b.setAttribute("aria-checked", String(v === S.speed)); b.tabIndex = v === S.speed ? 0 : -1;
+    b.addEventListener("click", () => {
+      S.speed = v; box.querySelectorAll("button").forEach(x => { x.setAttribute("aria-checked", String(+x.dataset.v === v)); x.tabIndex = +x.dataset.v === v ? 0 : -1; });
+      if (S.playing) play();      // carry on from here at the new speed
+    });
     box.appendChild(b);
   });
 }
@@ -289,9 +307,13 @@ async function start() {
   S.data.sectors.forEach(s => s.rrg.tail = s.rrg.tail.slice(-S.N));
   $("#weeks").max = S.N - 1;
   headline(); buildMap(); buildRank(); buildPeriods(); buildReady(); buildPick();
-  render(0); tween(S.N - 1, 2800);
-  $("#play").onclick = () => { if (S.playing) { cancelAnimationFrame(S.raf); setPlaying(false); } else tween(S.N - 1, S.t >= S.N - 1.01 ? (S.t = 0, render(0), 2800) : 1800); };
-  $("#weeks").oninput = e => { cancelAnimationFrame(S.raf); setPlaying(false); render(+e.target.value); };
+  render(0); tween(S.N - 1, 5000);
+  const play = () => { if (S.t >= S.N - 1.01) { S.t = 0; render(0); } tween(S.N - 1, (S.N - 1 - S.t) / S.speed * 1000, true); };
+  $("#play").onclick = () => { if (S.playing) { cancelAnimationFrame(S.raf); setPlaying(false); } else { $("#map").scrollIntoView({behavior: reduce() ? "auto" : "smooth", block: "center"}); play(); } };
+  const stepBy = d => { cancelAnimationFrame(S.raf); setPlaying(false); tween(Math.max(0, Math.min(S.N - 1, Math.round(S.t) + d)), 900); };
+  $("#prev").onclick = () => stepBy(-1); $("#next").onclick = () => stepBy(1);
+  $("#weeks").oninput = e => { cancelAnimationFrame(S.raf); setPlaying(false); tween(+e.target.value, 600); };
+  buildSpeed(play);
   $("#refresh").onclick = async e => { e.target.disabled = true; e.target.textContent = "Lade ..."; try { await api("/api/sectors?fresh=1"); } catch (x) {} location.reload(); };
   $("#proof-strong").onclick = () => runProof("stark"); $("#proof-mid").onclick = () => runProof("mittel");
   let lastW = $("#map").parentNode.clientWidth, rz = 0;

@@ -163,3 +163,10 @@ h2{margin:0;font:600 19px/1.2 var(--serif)}
 
 .refresh{margin-left:8px;min-height:36px;padding:0 14px;border-radius:99px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-size:13px;font-weight:600;cursor:pointer}
 .refresh:disabled{opacity:.5}
+
+.step-btn{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--surface2);color:var(--text);display:grid;place-items:center;cursor:pointer;flex:none}
+.step-btn svg{width:18px}
+.step-btn:disabled{opacity:.35;cursor:default}
+.dock{width:min(1000px,calc(100% - 24px))}
+.weeknow{margin:6px 0 2px;font:600 17px/1.3 var(--serif);font-variant-numeric:tabular-nums}
+@media (max-width:700px){.dock .seg{order:2;width:auto;flex:1 1 40%}#speed button{flex:1;padding:0 8px}.scrub{flex-basis:calc(100% - 170px)}}
