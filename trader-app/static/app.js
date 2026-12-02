@@ -75,11 +75,12 @@ document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
 let D = {};
 function paramFields(form, p) {
   fields(form, [
-    ["symbols", "Ticker (Komma)", p.symbols.join(",")], ["setup", "Setup", p.setup, ["orb", "vwap", "ema9", "vwap_ema"]], ["side", "Richtung", p.side, ["long", "short", "both"]],
+    ["symbols", "Ticker (Komma)", p.symbols.join(",")], ["setup", "Setup", p.setup, ["orb", "vwap", "ema9", "vwap_ema", "vol_vwap"]], ["side", "Richtung", p.side, ["long", "short", "both"]],
     ["or_minutes", "Opening Range (Min)", p.or_minutes], ["stop_rule", "Stop", p.stop_rule, ["or_mid", "or_far", "bar", "pct"]],
     ["stop_pct", "Stop % (bei pct)", p.stop_pct], ["target_r", "Ziel (R)", p.target_r],
     ["entry_until", "Einstieg bis", p.entry_until], ["flat_by", "Flat bis", p.flat_by],
     ["fill", "Fill", p.fill, ["close", "next_open"]], ["gap_fills", "Gap-Fills", String(p.gap_fills), ["true", "false"]],
+    ["vol_mult", "Volumen-Kerze: x Ø (vol_vwap)", p.vol_mult], ["vol_lookback", "Ø der letzten Kerzen", p.vol_lookback], ["vwap_cross", "Neuer VWAP-Durchbruch", String(p.vwap_cross), ["true", "false"]],
     ["account", "Konto $", p.account], ["risk_usd", "Risiko/Trade $", p.risk_usd],
     ["slippage_bps", "Slippage (bp)", p.slippage_bps], ["commission_per_share", "Gebühr/Aktie $", p.commission_per_share],
     ["commission_min", "Gebühr min $", p.commission_min]]);
@@ -127,10 +128,10 @@ async function runSweep() {
 }
 
 // ---- indicator comparison
-const SETUP_NAME = {orb: "Opening Range", vwap: "VWAP-Kreuzung", ema9: "9er EMA-Kreuzung", vwap_ema: "VWAP + 9er EMA"};
-const SERIES = ["#5aa0ff", "#e5a23c", "#2fbf71", "#c06cf0"];
+const SETUP_NAME = {orb: "Opening Range", vwap: "VWAP-Kreuzung", ema9: "9er EMA-Kreuzung", vwap_ema: "VWAP + 9er EMA", vol_vwap: "Volumen-Kerze über VWAP, Exit unter 9er EMA"};
+const SERIES = ["#5aa0ff", "#e5a23c", "#2fbf71", "#c06cf0", "#e5534b"];
 async function runCompare() {
-  const out = $("#cmp-out"); out.innerHTML = '<p class="hint">Rechne vier Varianten ...</p>';
+  const out = $("#cmp-out"); out.innerHTML = '<p class="hint">Rechne alle Varianten ...</p>';
   try {
     const r = await api("/api/compare", {params: read($("#bt-form"))});
     const W = 900, H = 240, L = 56, T = 10, B = 22, all = [].concat(...r.rows.map(x => x.equity));

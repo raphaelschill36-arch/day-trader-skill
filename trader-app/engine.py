@@ -60,7 +60,7 @@ tm = _load_tool("trader-timemachine", "timemachine")
 SESSION_BARS = tm.SESSION_BARS
 OPEN_MIN = tm.OPEN_MIN
 STOP_RULES = ("or_mid", "or_far", "pct", "bar")
-SETUPS = ("orb", "vwap", "ema9", "vwap_ema")
+SETUPS = ("orb", "vwap", "ema9", "vwap_ema", "vol_vwap")
 EMA_N = 9
 SIDES = ("long", "short", "both")
 FILLS = ("close", "next_open")
@@ -68,6 +68,9 @@ FILLS = ("close", "next_open")
 DEFAULTS = {
     "symbols": ["TSLA"],
     "setup": "orb",
+    "vol_mult": 2.0,
+    "vol_lookback": 20,
+    "vwap_cross": True,
     "side": "long",
     "or_minutes": 15,
     "stop_rule": "or_mid",
@@ -252,6 +255,11 @@ def normalize_params(raw):
     p["commission_per_share"] = _num(p, "commission_per_share", 0, 10)
     p["commission_min"] = _num(p, "commission_min", 0, 1000)
     p["gap_fills"] = p["gap_fills"] in (True, "true", "1", 1, "on")
+    p["vwap_cross"] = p["vwap_cross"] in (True, "true", "1", 1, "on")
+    p["vol_mult"] = _num(p, "vol_mult", 0.5, 50)
+    p["vol_lookback"] = int(_num(p, "vol_lookback", 3, 77))
+    if p["setup"] == "vol_vwap":
+        p["side"] = "long"          # the rule buys; it has no short side
     until = clock_min(p["entry_until"], "entry_until")
     flat = clock_min(p["flat_by"], "flat_by")
     first_close = OPEN_MIN + (p["or_minutes"] + 5 if p["setup"] == "orb" else 30)
@@ -302,6 +310,48 @@ def indicators(sessions):
     return out
 
 
+def indicators5(sessions):
+    """{date: [78 five-minute bars with vwap and ema9]}. Same VWAP as indicators(); the 9 EMA runs
+    over the 5-minute closes and carries across days. The first session only warms it up."""
+    out, ema, alpha = {}, None, 2.0 / (EMA_N + 1)
+    for n, (d, D) in enumerate(sessions):
+        pv = vol = 0.0
+        bars = []
+        for b in D:
+            v = b["v"] or 0
+            pv += (b["h"] + b["l"] + b["c"]) / 3.0 * v
+            vol += v
+            ema = b["c"] if ema is None else ema + alpha * (b["c"] - ema)
+            bars.append({"vwap": pv / vol if vol else b["c"], "ema": ema, "warm": n >= 1})
+        out[d] = bars
+    return out
+
+
+def build_ind(sessions, setup):
+    if setup == "orb":
+        return None
+    return indicators5(sessions) if setup == "vol_vwap" else indicators(sessions)
+
+
+def find_vol_signal(D, ind, p, last_entry):
+    """First big-volume 5-minute candle that closes above VWAP (a fresh cross when vwap_cross is on).
+    Big = volume at least vol_mult times the average of the previous vol_lookback candles of the day
+    (at least 6). Returns the candle index or None."""
+    for i in range(6, min(last_entry, SESSION_BARS - 1) + 1):
+        if not ind[i]["warm"]:
+            return None
+        prior = [D[x]["v"] or 0 for x in range(max(0, i - p["vol_lookback"]), i)]
+        avg = sum(prior) / len(prior)
+        if avg <= 0 or (D[i]["v"] or 0) < p["vol_mult"] * avg:
+            continue
+        if D[i]["c"] <= ind[i]["vwap"]:
+            continue
+        if p["vwap_cross"] and D[i - 1]["c"] > ind[i - 1]["vwap"]:
+            continue
+        return i
+    return None
+
+
 def _above(b, setup, long):
     """Is the 15-minute bar's close on the long (or short) side of the indicator(s)?"""
     tests = []
@@ -344,6 +394,10 @@ def run_session(sym, date, D, p, ind=None):
             if p["side"] in ("short", "both") and c < ol:
                 k, long = i, False
                 break
+    elif p["setup"] == "vol_vwap":
+        k = find_vol_signal(D, ind[date], p, last_entry)
+        if k is not None:
+            long, oh, ol = True, D[k]["h"], D[k]["l"]
     else:
         sig = find_signal(ind[date], p["setup"], p["side"], last_entry)
         if sig:
@@ -363,7 +417,8 @@ def run_session(sym, date, D, p, ind=None):
     risk = (plan_entry - stop) if long else (stop - plan_entry)
     if risk <= 0.0049:
         return None
-    target = cents(plan_entry + p["target_r"] * risk if long else plan_entry - p["target_r"] * risk)
+    ema_exit = p["setup"] == "vol_vwap"       # no target: out at the first candle that closes under the 9 EMA
+    target = None if ema_exit else cents(plan_entry + p["target_r"] * risk if long else plan_entry - p["target_r"] * risk)
     fill_entry = slip(plan_entry, p["slippage_bps"], long)
     qty = int(p["risk_usd"] // risk)
     qty = min(qty, int(p["account"] // fill_entry))
@@ -381,9 +436,12 @@ def run_session(sym, date, D, p, ind=None):
                 outcome = "stop"
                 px = o if gap and o < stop and not (p["fill"] == "next_open" and i == k + 1) else stop
                 exit_px = slip(px, p["slippage_bps"], False)
-            elif b["h"] >= target:
+            elif target is not None and b["h"] >= target:
                 outcome = "target"
                 exit_px = o if gap and o > target and not (p["fill"] == "next_open" and i == k + 1) else target
+            elif ema_exit and b["c"] < ind[date][i]["ema"]:
+                outcome = "ema"
+                exit_px = slip(b["c"], p["slippage_bps"], False)
         else:
             if b["h"] >= stop:
                 outcome = "stop"
@@ -399,7 +457,7 @@ def run_session(sym, date, D, p, ind=None):
         outcome = "flat"
         exit_px = slip(D[flat]["c"], p["slippage_bps"], not long)
     gross_ps = (exit_px - fill_entry) if long else (fill_entry - exit_px)
-    ideal_exit = {"stop": stop, "target": target}.get(outcome, D[flat]["c"])
+    ideal_exit = {"stop": stop, "target": target}.get(outcome, D[exit_i]["c"] if outcome == "ema" else D[flat]["c"])
     ideal_ps = (ideal_exit - plan_entry) if long else (plan_entry - ideal_exit)
     fees = commission(qty, p) * 2
     gross = gross_ps * qty
@@ -409,7 +467,7 @@ def run_session(sym, date, D, p, ind=None):
         "or_high": cents(oh), "or_low": cents(ol),
         "entry_time": entry_time, "entry": plan_entry, "fill_entry": round(fill_entry, 4),
         "stop": stop, "target": target, "risk_per_share": round(risk, 2), "qty": qty,
-        "exit_time": bar_close_time(exit_i) if outcome == "flat" else D[exit_i]["start"],
+        "exit_time": bar_close_time(exit_i) if outcome in ("flat", "ema") else D[exit_i]["start"],
         "exit": round(exit_px, 4), "outcome": outcome,
         "R_ideal": round(ideal_ps / risk, 3),
         "R": round(net / (qty * risk), 3),
@@ -454,6 +512,7 @@ def summarize(trades, account):
         "target": sum(1 for t in trades if t["outcome"] == "target"),
         "stop": sum(1 for t in trades if t["outcome"] == "stop"),
         "flat": sum(1 for t in trades if t["outcome"] == "flat"),
+        "ema": sum(1 for t in trades if t["outcome"] == "ema"),
         "avg_R": round(statistics.mean(Rs), 3),
         "avg_R_ideal": round(statistics.mean(t["R_ideal"] for t in trades), 3),
         "median_R": round(statistics.median(Rs), 3),
@@ -491,7 +550,7 @@ def backtest(data, raw_params):
         coverage[sym] = {"sessions": len(sessions),
                          "from": sessions[0][0] if sessions else None,
                          "to": sessions[-1][0] if sessions else None}
-        ind = indicators(sessions) if p["setup"] != "orb" else None
+        ind = build_ind(sessions, p["setup"])
         for d, D in sessions:
             t = run_session(sym, d, D, p, ind)
             if t is None:
@@ -549,7 +608,7 @@ def sweep(data, raw_params, target_rs=None, stop_rules=None):
             sessions[sym] = data.sessions(sym)
         except AppError:
             sessions[sym] = []
-    inds = {sym: indicators(ss) if base["setup"] != "orb" else None for sym, ss in sessions.items()}
+    inds = {sym: build_ind(ss, base["setup"]) for sym, ss in sessions.items()}
     cells = []
     for rule in stop_rules:
         for tr in target_rs:

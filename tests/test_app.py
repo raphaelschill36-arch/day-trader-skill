@@ -108,6 +108,43 @@ class Indicators(unittest.TestCase):
             engine.backtest(data(), {"setup": "macd"})
 
 
+class VolVwap(unittest.TestCase):
+    P = {"symbols": "TSLA", "setup": "vol_vwap", "stop_rule": "bar", "vol_mult": 1.5, "entry_until": "14:00"}
+
+    def test_trades_follow_the_rule(self):
+        sess = dict(data().sessions("TSLA"))
+        ind = engine.indicators5(list(sess.items()))
+        r = engine.backtest(data(), self.P)
+        self.assertGreater(r["summary"]["trades"], 0)
+        for t in r["trades"]:
+            D, i5 = sess[t["date"]], ind[t["date"]]
+            self.assertEqual(t["side"], "long")
+            self.assertIsNone(t["target"])
+            k = next(i for i, b in enumerate(D) if engine.bar_close_time(i) == t["entry_time"])
+            prior = [x["v"] for x in D[max(0, k - 20):k]]
+            self.assertGreaterEqual(D[k]["v"], 1.5 * sum(prior) / len(prior))   # a big volume candle
+            self.assertGreater(D[k]["c"], i5[k]["vwap"])                          # closing above VWAP
+            self.assertLessEqual(D[k - 1]["c"], i5[k - 1]["vwap"])                # a fresh break
+            self.assertEqual(t["stop"], engine.tm.cents_away(D[k]["l"], True))     # the candle's low
+            if t["outcome"] == "ema":
+                j = next(i for i, b in enumerate(D) if engine.bar_close_time(i) == t["exit_time"])
+                self.assertLess(D[j]["c"], i5[j]["ema"])                            # first candle under the EMA
+                for m in range(k + 1, j):
+                    self.assertGreaterEqual(D[m]["c"], i5[m]["ema"])
+                    self.assertGreater(D[m]["l"], t["stop"])
+
+    def test_long_only_and_a_higher_threshold_means_fewer_trades(self):
+        a = engine.backtest(data(), dict(self.P, side="short"))
+        self.assertEqual(a["params"]["side"], "long")
+        lo = engine.backtest(data(), dict(self.P, vol_mult=1.5))["summary"]["trades"]
+        hi = engine.backtest(data(), dict(self.P, vol_mult=4))["summary"]["trades"]
+        self.assertGreaterEqual(lo, hi)
+
+    def test_exit_counts_add_up(self):
+        s = engine.backtest(data(), self.P)["summary"]
+        self.assertEqual(s["ema"] + s["stop"] + s["flat"], s["trades"])
+
+
 class Paper(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
