@@ -78,23 +78,23 @@ class Daily(object):
     """Daily bars per symbol, from Yahoo (cached on disk) or from an offline folder
     holding <SYM>-2y1d.json(.gz)."""
 
-    def __init__(self, data, ttl=900, pause=PAUSE):
-        self.offline, self.cache_dir, self.ttl, self.pause = data.offline, data.cache_dir, ttl, pause
+    def __init__(self, data, ttl=900, pause=PAUSE, rng="2y"):
+        self.offline, self.cache_dir, self.ttl, self.pause, self.rng = data.offline, data.cache_dir, ttl, pause, rng
         self.mem = {}
 
     def _text(self, sym):
         if self.offline:
-            for name in ("%s-2y1d.json" % sym, "%s-2y1d.json.gz" % sym):
+            for name in ("%s-%s1d.json" % (sym, self.rng), "%s-%s1d.json.gz" % (sym, self.rng)):
                 path = os.path.join(self.offline, name)
                 if os.path.exists(path):
                     opener = gzip.open if name.endswith(".gz") else open
                     with opener(path, "rt", encoding="utf-8") as fh:
                         return fh.read()
-            raise AppError("no %s-2y1d.json in %s" % (sym, self.offline))
+            raise AppError("no %s-%s1d.json in %s" % (sym, self.rng, self.offline))
         hit = self.mem.get(sym)
         if hit and time.time() - hit[0] < self.ttl:
             return hit[1]
-        path = os.path.join(self.cache_dir, "%s-2y1d.json.gz" % sym) if self.cache_dir else None
+        path = os.path.join(self.cache_dir, "%s-%s1d.json.gz" % (sym, self.rng)) if self.cache_dir else None
         if path and os.path.exists(path) and time.time() - os.path.getmtime(path) < self.ttl:
             with gzip.open(path, "rt", encoding="utf-8") as fh:
                 txt = fh.read()
@@ -111,8 +111,8 @@ class Daily(object):
         last = None
         for n, host in enumerate(tm.HOSTS):
             for attempt in (0, 1):
-                url = "https://%s.finance.yahoo.com/v8/finance/chart/%s?range=2y&interval=1d" % (
-                    host, sym.replace(".", "-"))
+                url = "https://%s.finance.yahoo.com/v8/finance/chart/%s?range=%s&interval=1d" % (
+                    host, sym.replace(".", "-"), self.rng)
                 try:
                     time.sleep(self.pause)
                     return tm._get(url)
@@ -189,14 +189,19 @@ def ytd_return(b):
     return b["c"][-1] / prev[-1] - 1 if prev else None
 
 
+def vol14(c):
+    """Average absolute daily move of the last 14 days, in percent of the price."""
+    return 100.0 * sum(abs(c[i] / c[i - 1] - 1) for i in range(len(c) - 14, len(c))) / 14.0
+
+
 def chart_state(b):
     c = b["c"]
     e200, e50 = ema_series(c, 200)[-1], ema_series(c, 50)[-1]
     return {
         "close": round(c[-1], 2), "date": b["dates"][-1],
         "ret1d": pct_change(c, 1), "ret5": pct_change(c, 5), "ret20": pct_change(c, 20), "ret60": pct_change(c, 60),
-        "ret120": pct_change(c, 120), "retytd": ytd_return(b), "ret250": pct_change(c, 250),
-        "dist200": c[-1] / e200 - 1 if e200 else None, "dist50": c[-1] / e50 - 1 if e50 else None,
+        "vol14": vol14(c), "ret120": pct_change(c, 120), "retytd": ytd_return(b), "ret250": pct_change(c, 250),
+        "ema9": ema_series(c, 9)[-1], "dist200": c[-1] / e200 - 1 if e200 else None, "dist50": c[-1] / e50 - 1 if e50 else None,
         "rsi": round(rsi(c), 1) if rsi(c) is not None else None,
     }
 
@@ -231,7 +236,54 @@ def tendency(rel1w, rel1m, rel3m):
     return "Gemischt"
 
 
-def overview(daily):
+DELTA_MIN, PACE_MIN, STOP_ATR = 1.5, 0.2, 2.0
+
+
+def etf_signal(st, risk_usd=50.0, delta_min=DELTA_MIN, pace_min=PACE_MIN):
+    """Plain checks on one sector ETF (st = its overview row). 'stark' needs every check,
+    'mittel' needs the delta and the pace plus all but one other. The trade plan is a proposal:
+    stop = 2 x the average daily move under the price, target = 2R, size from risk_usd."""
+    if st.get("rel20") is None or st.get("pace5") is None or st.get("rrg") is None:
+        return {"signal": "unklar", "checks": [], "plan": None}
+    q = st["rrg"]["quadrant"]
+    checks = [
+        ("Delta: 1 Monat gegen SPY mindestens +%.1f PP" % delta_min, st["rel20"] * 100 >= delta_min),
+        ("Tempo: 1 Woche mindestens +%.1f PP pro Tag gegen SPY" % pace_min, st["pace5"] >= pace_min),
+        ("Beschleunigung ist positiv", st["accel"] is not None and st["accel"] > 0),
+        ("Rotation: Leading oder Improving", q in ("Leading", "Improving")),
+        ("Kurs über dem 200er EMA", st["dist200"] is not None and st["dist200"] > 0),
+        ("nicht überdehnt: RSI unter 70 und unter 8 % über dem 200er",
+         st["rsi"] is not None and st["rsi"] < 70 and st["dist200"] is not None and st["dist200"] < 0.08),
+    ]
+    ok = [c[1] for c in checks]
+    core = ok[0] and ok[1]
+    signal = "stark" if all(ok) else "mittel" if core and sum(ok) >= 5 else "keins"
+    return {"signal": signal, "checks": [{"check": c, "ok": o} for c, o in checks],
+            "plan": trade_plan(st["close"], st["vol14"], risk_usd, st.get("ema9"))}
+
+
+def trade_plan(price, vol14_pct, risk_usd, ema9=None):
+    """Entry and exit scenarios for a swing position in one ETF, all in numbers.
+
+    Risk: the stop is 2 x the average daily move under the entry (never tighter than 1 %), the size is
+    risk_usd / that distance, so a stop-out costs about risk_usd. Entry: half now, half as a limit on the
+    daily 9 EMA (good for 5 days) when the price is more than 1 % above it. Exits: stop; breakeven after +1R;
+    half sold at +2R and the rest on a trailing stop (highest close minus the stop distance); out when the
+    pace against SPY turns negative; out after 20 days without +1R."""
+    risk_ps = max(price * STOP_ATR * vol14_pct / 100.0, price * 0.01)
+    qty = int(risk_usd // risk_ps)
+    first = (qty + 1) // 2
+    pull = ema9 is not None and price > ema9 * 1.01
+    return {"entry": price, "stop": round(price - risk_ps, 2), "target": round(price + 2 * risk_ps, 2),
+            "risk_per_share": round(risk_ps, 2), "qty": qty, "risk_usd": risk_usd,
+            "position_usd": round(qty * price, 2), "stop_pct": round(100 * risk_ps / price, 2),
+            "tranche1": first, "tranche2": qty - first, "tranche2_limit": round(ema9, 2) if pull else None,
+            "breakeven_at": round(price + risk_ps, 2), "partial_at": round(price + 2 * risk_ps, 2),
+            "trail_distance": round(risk_ps, 2), "time_stop_days": 20,
+            "max_positions": 2, "max_total_risk": 2 * risk_usd}
+
+
+def overview(daily, risk_usd=50.0):
     bench = daily.bars(BENCH)
     spy0 = chart_state(bench)
     rows, errors = [], []
@@ -249,9 +301,11 @@ def overview(daily):
         st["pace5"], st["pace20"], st["pace60"] = (pace(st[k], d) for k, d in (("rel5", 5), ("rel20", 20), ("rel60", 60)))
         st["accel"] = None if st["pace5"] is None or st["pace20"] is None else st["pace5"] - st["pace20"]
         st["momentum"] = momentum_trend(st["pace5"], st["pace20"], st["pace60"])
+        st["signal"] = None
         st.update(etf=etf, name=name, near200=st["dist200"] is not None and abs(st["dist200"]) <= 0.03,
                   rrg=tail and {"tail": tail, "ratio": tail[-1][0], "mom": tail[-1][1],
                                 "quadrant": quadrant(*tail[-1])})
+        st["signal"] = etf_signal(st, risk_usd)
         rows.append(st)
     spy = chart_state(bench)
     return {"asof": bench["dates"][-1], "benchmark": dict(spy, etf=BENCH), "sectors": rows, "errors": errors,
@@ -378,6 +432,8 @@ def score_stock(b):
 def sector_stocks(data, daily, etf, universe=40, top=15):
     """The `universe` biggest holdings of the sector, scored, best `top` first."""
     h = load_holdings(data, etf)
+    eb = daily.bars(etf)["c"]
+    e5, e20, e60 = pct_change(eb, 5), pct_change(eb, 20), pct_change(eb, 60)
     universe = max(5, min(int(universe), 80))
     top = max(1, min(int(top), 40))
     rows, errors, weight_seen = [], [], 0.0
@@ -391,10 +447,141 @@ def sector_stocks(data, daily, etf, universe=40, top=15):
             errors.append({"symbol": x["ticker"], "error": "less than 210 daily bars (too young for a 200 EMA)"})
             continue
         weight_seen += x["weight"]
+        rel5, rel20, rel60 = s["ret5"] - e5, s["ret20"] - e20, s["ret60"] - e60
+        accel = pace(rel5, 5) - pace(rel20, 20)
+        s.update(rel5=rel5, rel20=rel20, rel60=rel60, accel=accel,
+                 winner=rel5 > 0 and rel20 > 0 and accel > 0 and s["ret5"] > 0)
         rows.append(dict(s, ticker=x["ticker"], name=x["name"], weight=x["weight"]))
+    winners = sorted((r for r in rows if r["winner"]), key=lambda r: -r["accel"])[:top]
     rows.sort(key=lambda r: (-r["score"], abs(r["dist200"]), -r["weight"]))   # same score: closer to the 200 first
     return {"etf": etf, "name": NAMES[etf], "holdings_asof": h["asof"], "holdings_total": len(h["holdings"]),
             "universe": universe, "scored": len(rows), "weight_covered": round(weight_seen, 1),
-            "stocks": rows[:top], "errors": errors,
+            "stocks": rows[:top], "winners": winners,
+            "etf_ret": {"ret5": e5, "ret20": e20, "ret60": e60}, "errors": errors,
             "note": "Eigene Punkte-Regel, kein Industriestandard. Sie ordnet, was man sich ansehen kann, "
                     "und sagt nicht, dass es steigt. Kein Finanzrat."}
+
+
+# ---------------------------------------------------------------- does the rule work? a test over years
+
+def rotation_backtest(daily, risk_usd=50.0, account=10000.0, max_pos=2, min_signal="stark", cost_bps=5.0):
+    """The ETF rule above, replayed day by day on daily closes (so stops are checked on closes only:
+    a gap through a stop costs more than shown). Each day uses only data up to that day.
+    Entry at that day's close when the ETF newly shows the signal, at most max_pos positions, same ETF
+    not twice. Exits as in trade_plan. Costs: cost_bps on each side. R = profit / initial risk."""
+    bench = daily.bars(BENCH)
+    series = {}
+    for etf, _ in SECTORS:
+        try:
+            b = daily.bars(etf)
+        except AppError:
+            continue
+        series[etf] = b
+    if not series:
+        raise AppError("no sector data")
+    spy_pos = {d: i for i, d in enumerate(bench["dates"])}
+    e200 = {k: ema_series(b["c"], 200) for k, b in series.items()}
+    pos_of = {k: {d: i for i, d in enumerate(b["dates"])} for k, b in series.items()}
+    dates = [d for d in bench["dates"]]
+    ok_signals = ("stark",) if min_signal == "stark" else ("stark", "mittel")
+    open_pos, trades, equity, eq_dates = {}, [], [account], [dates[0]]
+    start = 250
+    pnl_total = 0.0
+    spy_c = bench["c"]
+
+    def state(k, i):
+        b = series[k]
+        c = b["c"][:i + 1]
+        if len(c) < 210 or not e200[k][i]:
+            return None
+        j = spy_pos[b["dates"][i]]
+        sc = spy_c[:j + 1]
+        if len(sc) < 61:
+            return None
+        rel = lambda n: (c[-1] / c[-1 - n] - 1) - (sc[-1] / sc[-1 - n] - 1)
+        r5, r20, r60 = rel(5), rel(20), rel(60)
+        tail = rrg({"dates": b["dates"][:i + 1], "c": c}, {"dates": bench["dates"][:j + 1], "c": sc})
+        if not tail:
+            return None
+        st = {"close": c[-1], "rel20": r20, "pace5": pace(r5, 5), "dist200": c[-1] / e200[k][i] - 1,
+              "rsi": rsi(c), "vol14": vol14(c), "rrg": {"quadrant": quadrant(*tail[-1])},
+              "ema9": ema_series(c[-40:], 9)[-1]}
+        st["accel"] = st["pace5"] - pace(r20, 20)
+        return st
+
+    for t in range(start, len(dates)):
+        d = dates[t]
+        for k in list(open_pos):
+            p, b = open_pos[k], series[k]
+            i = pos_of[k].get(d)
+            if i is None:
+                continue
+            c = b["c"][i]
+            p["days"] += 1
+            p["high"] = max(p["high"], c)
+            if p["high"] >= p["e"] + p["risk"]:
+                p["be"] = True
+            stop = max(p["stop0"], p["high"] - p["risk"], p["e"] if p["be"] else 0)
+            R = lambda px: (px - p["e"]) / p["risk"]
+            why = None
+            if c <= stop:
+                why = "stop" if stop <= p["stop0"] else ("breakeven" if p["be"] and stop <= p["e"] else "trail")
+            elif not p["half"] and c >= p["e"] + 2 * p["risk"]:
+                p["half"], p["half_R"] = True, R(c)
+            if why is None:
+                st = state(k, i)
+                if st and st["accel"] < 0 and st["pace5"] < 0 and p["days"] >= 3:
+                    why = "tempo dreht"
+                elif p["days"] >= 20 and not p["be"]:
+                    why = "zeit"
+            if why:
+                rest = R(c)
+                tot = (0.5 * p["half_R"] + 0.5 * rest) if p["half"] else rest
+                tot -= 2 * cost_bps / 10000.0 * p["e"] / p["risk"]
+                trades.append({"etf": k, "in": p["in"], "out": d, "days": p["days"], "entry": round(p["e"], 2),
+                               "exit": round(c, 2), "why": why, "R": round(tot, 2)})
+                pnl_total += tot * risk_usd
+                del open_pos[k]
+        cands = []
+        if len(open_pos) < max_pos:
+            for k in series:
+                i = pos_of[k].get(d)
+                if k in open_pos or i is None or d not in spy_pos:
+                    continue
+                st = state(k, i)
+                if not st:
+                    continue
+                g = etf_signal(st, risk_usd)
+                if g["signal"] in ok_signals:
+                    cands.append((-st["accel"], k, i, g["plan"]))
+        for _, k, i, plan in sorted(cands)[:max(0, max_pos - len(open_pos))]:
+            open_pos[k] = {"e": plan["entry"], "risk": plan["risk_per_share"], "stop0": plan["stop"], "high": plan["entry"],
+                           "be": False, "half": False, "half_R": 0.0, "days": 0, "in": d}
+        mark = 0.0
+        for k, p in open_pos.items():
+            i = pos_of[k].get(d)
+            if i is not None:
+                mark += (series[k]["c"][i] - p["e"]) / p["risk"] * risk_usd
+        equity.append(round(account + pnl_total + mark, 2))
+        eq_dates.append(d)
+    for k, p in list(open_pos.items()):       # still open at the end: marked, not counted as closed trades
+        pass
+    Rs = [x["R"] for x in trades]
+    wins = [r for r in Rs if r > 0]
+    peak, dd = equity[0], 0.0
+    for v in equity:
+        peak = max(peak, v)
+        dd = max(dd, peak - v)
+    i0 = spy_pos[dates[start]]
+    spy_ret = spy_c[-1] / spy_c[i0] - 1
+    return {"from": dates[start], "to": dates[-1], "trades": trades, "equity": equity, "dates": eq_dates,
+            "summary": {"count": len(trades), "win_rate": len(wins) / len(Rs) if Rs else None,
+                        "avg_R": sum(Rs) / len(Rs) if Rs else None, "net": round(pnl_total, 2),
+                        "return": pnl_total / account, "max_drawdown": round(dd, 2),
+                        "open_now": list(open_pos), "spy_return": spy_ret,
+                        "exits": {w: sum(1 for x in trades if x["why"] == w) for w in
+                                  ("stop", "breakeven", "trail", "tempo dreht", "zeit")}},
+            "params": {"risk_usd": risk_usd, "account": account, "max_pos": max_pos, "min_signal": min_signal,
+                       "cost_bps": cost_bps},
+            "note": "Tägliche Schlusskurse: Stops werden nur zum Schluss geprüft, Gaps kosten real mehr. "
+                    "Die Regel wurde nicht an diesen Daten optimiert, aber ein Test ist kein Beweis."}

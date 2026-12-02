@@ -214,6 +214,53 @@ class Sectors(unittest.TestCase):
         self.assertEqual(sectors.momentum_trend(-0.1, -0.2, -0.3), "Abgabe lässt nach")
         self.assertEqual(sectors.momentum_trend(None, 0.2, 0.3), "unklar")
 
+    def test_etf_signal_rules(self):
+        base = {"rel20": 0.03, "pace5": 0.4, "accel": 0.2, "dist200": 0.03, "rsi": 60, "close": 100.0, "vol14": 1.0,
+                "rrg": {"quadrant": "Leading"}}
+        g = sectors.etf_signal(base, risk_usd=50)
+        self.assertEqual(g["signal"], "stark")
+        self.assertEqual(g["plan"]["stop"], 98.0)                       # 2 x 1 % under the price
+        self.assertEqual(g["plan"]["target"], 104.0)                    # 2R
+        self.assertEqual(g["plan"]["qty"], 25)                          # 50 / 2.00
+        self.assertEqual(sectors.etf_signal(dict(base, rsi=75))["signal"], "mittel")
+        self.assertEqual(sectors.etf_signal(dict(base, rel20=0.005))["signal"], "keins")   # delta too small
+        self.assertEqual(sectors.etf_signal(dict(base, pace5=0.0))["signal"], "keins")
+        self.assertEqual(sectors.etf_signal(dict(base, dist200=-0.02, rsi=60))["signal"], "mittel")
+        self.assertEqual(sectors.etf_signal(dict(base, rrg={"quadrant": "Lagging"}, dist200=-0.02))["signal"], "keins")
+        thin = sectors.etf_signal(dict(base, vol14=0.1))
+        self.assertEqual(thin["plan"]["risk_per_share"], 1.0)           # never a stop tighter than 1 %
+
+    def test_trade_plan_scenarios(self):
+        p = sectors.trade_plan(100.0, 1.0, 50.0, ema9=97.0)
+        self.assertEqual((p["stop"], p["target"], p["qty"]), (98.0, 104.0, 25))
+        self.assertEqual((p["tranche1"], p["tranche2"], p["tranche2_limit"]), (13, 12, 97.0))
+        self.assertEqual((p["breakeven_at"], p["partial_at"]), (102.0, 104.0))
+        self.assertEqual(p["tranche1"] + p["tranche2"], p["qty"])
+        self.assertIsNone(sectors.trade_plan(100.0, 1.0, 50.0, ema9=100.5)["tranche2_limit"])   # no pullback to wait for
+        self.assertLessEqual(p["qty"] * p["risk_per_share"], 50.0)
+
+    def test_rotation_backtest_runs_and_uses_only_the_past(self):
+        tmp = tempfile.mkdtemp()
+        import random as _r
+        rnd = _r.Random(3)
+        def walk(drift, n=900):
+            x, out = 100.0, []
+            for _ in range(n):
+                x *= 1 + drift + rnd.gauss(0, 0.008)
+                out.append(x)
+            return out
+        fake_chart(os.path.join(tmp, "SPY-5y1d.json"), walk(0.0003), datetime.date(2022, 1, 3))
+        for n, (etf, _) in enumerate(sectors.SECTORS):
+            fake_chart(os.path.join(tmp, "%s-5y1d.json" % etf), walk(0.0001 * n), datetime.date(2022, 1, 3))
+        dl = sectors.Daily(engine.Data(offline=tmp), rng="5y")
+        r = sectors.rotation_backtest(dl, min_signal="mittel")
+        self.assertGreater(r["summary"]["count"], 0)
+        self.assertEqual(len(r["equity"]), len(r["dates"]))
+        for t in r["trades"]:
+            self.assertLess(t["in"], t["out"])
+            self.assertGreaterEqual(t["R"], -3.0)                      # a close-based stop can overshoot on a big down day
+        shutil.rmtree(tmp)
+
     def test_tendency_and_overview(self):
         self.assertEqual(sectors.tendency(0.01, 0.02, -0.05), "Rotation rein")
         self.assertEqual(sectors.tendency(-0.01, -0.02, 0.05), "Rotation raus")
@@ -238,8 +285,11 @@ class Sectors(unittest.TestCase):
         h = sectors.load_holdings(d, "XLK")["holdings"][:6]
         for i, x in enumerate(h):
             fake_chart(os.path.join(tmp, "%s-2y1d.json" % x["ticker"]), [50 + 0.05 * i + 0.1 * (k % 7) + k * 0.02 for k in range(320)])
+        fake_chart(os.path.join(tmp, "XLK-2y1d.json"), [100 + 0.01 * k for k in range(320)])
         r = sectors.sector_stocks(d, sectors.Daily(d), "XLK", universe=5, top=3)
         self.assertEqual(len(r["stocks"]), 3)
+        for w in r["winners"]:
+            self.assertTrue(w["rel5"] > 0 and w["rel20"] > 0 and w["accel"] > 0 and w["ret5"] > 0)
         self.assertEqual(r["scored"], 5)
         self.assertTrue(all(a["score"] >= b["score"] for a, b in zip(r["stocks"], r["stocks"][1:])))
         with self.assertRaises(sectors.AppError):

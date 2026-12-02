@@ -48,7 +48,12 @@ class App(object):
         if path == "/api/pipeline":
             return engine.import_pipeline(self.trader_dir)
         if path == "/api/sectors":
-            return sectors.overview(self.daily)
+            return sectors.overview(self.daily, float(self.paper.load()["limits"]["max_loss_per_trade_usd"]))
+        if path == "/api/rotation-backtest":
+            lim = self.paper.load()["limits"]
+            long = sectors.Daily(self.data, ttl=3600, rng="5y")
+            return sectors.rotation_backtest(long, float(lim["max_loss_per_trade_usd"]), float(lim["budget"]),
+                                             min_signal="mittel" if one("min", "stark") == "mittel" else "stark")
         if path == "/api/sector":
             return sectors.sector_stocks(self.data, self.daily, one("etf", "").upper(),
                                          one("universe", 40), one("top", 15))
