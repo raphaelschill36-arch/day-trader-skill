@@ -17,7 +17,7 @@ const api = async (p) => { const r = await fetch(p), j = await r.json(); if (!r.
 const Q = {Leading: ["lead", "Führend"], Improving: ["impr", "Verbessernd"], Weakening: ["weak", "Nachlassend"], Lagging: ["lag", "Zurückliegend"]};
 const PERIODS = [["ret5", "1 W"], ["ret20", "1 M"], ["ret60", "3 M"], ["ret120", "6 M"], ["retytd", "YTD"]];
 const PNAME = {ret5: "1 Woche", ret20: "1 Monat", ret60: "3 Monate", ret120: "6 Monate", retytd: "seit Jahresanfang"};
-const S = {data: null, t: 0, N: 0, period: "ret60", sel: null, hover: null, raf: 0, playing: false, bub: {}, last: null};
+const S = {cache: {}, data: null, t: 0, N: 0, period: "ret60", sel: null, hover: null, raf: 0, playing: false, bub: {}, last: null};
 
 // ---------------------------------------------------------------- map
 const M = {l: 52, r: 16, t: 18, b: 38};
@@ -207,6 +207,28 @@ function stockRows(list, mode) {
     + (mode === "t" ? " · " + esc(s.flags.join(", ") || "keine Signale") : " · zum 200er " + pct(s.dist200)) + "</small></div>" + spark(s.spark, s.spark200, i)
     + '<div class="v ' + ((mode === "w" ? s.rel5 : s.dist200) >= 0 ? "up" : "dn") + '">' + (mode === "w" ? pct(s.ret5) + "<small>gegen ETF " + pct(s.rel5) + "</small>" : s.score + " Pkt.<small>zum 200er " + pct(s.dist200) + "</small>") + "</div></div>").join("");
 }
+const sectorData = async etf => S.cache[etf] || (S.cache[etf] = await api("/api/sector?etf=" + etf + "&universe=40&top=15"));
+async function buildPick() {
+  const box = $("#pick-list"); box.innerHTML = "";
+  const hit = S.data.sectors.filter(s => s.signal.signal !== "keins").sort((a, b) => (a.signal.signal === "stark" ? 0 : 1) - (b.signal.signal === "stark" ? 0 : 1) || b.accel - a.accel);
+  if (!hit.length) { const e = document.createElement("div"); e.className = "empty"; e.textContent = "Zurzeit erfüllt kein Sektor alle Prüfpunkte, also gibt es nach der Regel heute nichts zur Auswahl. Unten steht, wer am nächsten dran ist."; box.appendChild(e); return; }
+  const cards = hit.map(s => {
+    const g = s.signal, p = g.plan, b = document.createElement("button"); b.type = "button"; b.className = "rcard"; b.style.gridTemplateColumns = "1fr";
+    b.innerHTML = "<div><h3>" + esc(s.name) + " " + s.etf + '</h3><div class="chips" style="margin-top:6px">' + chips(s) + "</div>"
+      + "<p><b>Ganzer ETF:</b> Einstieg " + px(p.entry) + ", Stop " + px(p.stop) + " (" + nf(-p.stop_pct, 1, true) + "&nbsp;%), höchster Verlust " + usd(p.risk_usd) + ".</p>"
+      + '<p><b>Einzelwerte, die den ETF schlagen:</b></p><div class="pickstk"><div class="skel" style="height:22px;margin:6px 0"></div><div class="skel" style="height:22px;margin:6px 0"></div></div></div>';
+    b.setAttribute("aria-label", s.etf + " " + s.name + ", Signal " + g.signal + ", Details öffnen");
+    b.addEventListener("click", () => openSheet(s.etf));
+    box.appendChild(b);
+    return [s.etf, $(".pickstk", b)];
+  });
+  for (const [etf, el] of cards) {      // one sector after the other, the first call per sector takes a while
+    try {
+      const r = await sectorData(etf), w = r.winners.slice(0, 3);
+      el.innerHTML = w.length ? w.map(x => '<div style="display:flex;justify-content:space-between;gap:10px;font-size:14px;padding:3px 0"><span><b>' + x.ticker + "</b> " + esc(x.name.slice(0, 20)) + '</span><span class="up" style="font-variant-numeric:tabular-nums;white-space:nowrap">' + pct(x.ret5) + " <small style=\"color:var(--muted)\">in 1 W" + (x.ret5 > 0.15 ? ", schon stark gelaufen" : "") + "</small></span></div>").join("") : '<p style="margin:4px 0 0">Zurzeit schlägt kein Einzelwert den ETF mit wachsendem Tempo.</p>';
+    } catch (e) { el.innerHTML = '<p style="margin:4px 0 0;color:var(--lag)">' + esc(e.message) + "</p>"; }
+  }
+}
 async function openSheet(etf) {
   const s = S.data.sectors.find(x => x.etf === etf), sh = $("#sheet"), body = $("#sheet-body");
   lastFocus = document.activeElement; S.sel = etf;
@@ -221,7 +243,7 @@ async function openSheet(etf) {
   requestAnimationFrame(() => { $("#scrim").classList.add("on"); sh.classList.add("on"); $("#sheet-close").focus(); });
   sh.scrollTop = 0;
   try {
-    const r = await api("/api/sector?etf=" + etf + "&universe=40&top=15");
+    const r = await sectorData(etf);
     if (S.sel !== etf) return;
     const draw = m => { $("#stocks").innerHTML = stockRows(m === "w" ? r.winners : r.stocks, m); body.querySelectorAll(".subseg button").forEach(b => b.setAttribute("aria-checked", String(b.dataset.m === m))); };
     body.querySelectorAll(".subseg button").forEach(b => b.onclick = () => draw(b.dataset.m));
@@ -266,7 +288,7 @@ async function start() {
   S.N = Math.min(...S.data.sectors.map(s => s.rrg.tail.length));
   S.data.sectors.forEach(s => s.rrg.tail = s.rrg.tail.slice(-S.N));
   $("#weeks").max = S.N - 1;
-  headline(); buildMap(); buildRank(); buildPeriods(); buildReady();
+  headline(); buildMap(); buildRank(); buildPeriods(); buildReady(); buildPick();
   render(0); tween(S.N - 1, 2800);
   $("#play").onclick = () => { if (S.playing) { cancelAnimationFrame(S.raf); setPlaying(false); } else tween(S.N - 1, S.t >= S.N - 1.01 ? (S.t = 0, render(0), 2800) : 1800); };
   $("#weeks").oninput = e => { cancelAnimationFrame(S.raf); setPlaying(false); render(+e.target.value); };
