@@ -14,6 +14,7 @@
     <button data-tab="backtest" class="on">Backtest</button>
     <button data-tab="sweep">Parameter-Vergleich</button>
     <button data-tab="cmp">Indikator-Vergleich</button>
+    <button data-tab="sec">Sektor-Rotation</button>
     <button data-tab="tm">Time Machine</button>
     <button data-tab="paper">Paper-Konto</button>
   </nav>
@@ -30,6 +31,11 @@
 <section id="cmp" class="tab">
   <p class="hint">VWAP, 9er EMA und beide zusammen auf 15-Minuten-Kerzen, gegen die Opening-Range-Regel. Die Einstellungen kommen aus dem Backtest-Tab.</p>
   <div id="cmp-out" class="out"></div>
+</section>
+<section id="sec" class="tab">
+  <div id="sec-periods" class="periods"></div>
+  <div id="sec-out" class="out"></div>
+  <div id="sec-stocks" class="out"></div>
 </section>
 <section id="tm" class="tab">
   <form id="tm-form" class="params"></form>

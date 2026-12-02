@@ -23,6 +23,7 @@ from urllib.parse import urlparse, parse_qs
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine  # noqa: E402
 import alpaca  # noqa: E402
+import sectors  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_BODY = 1 << 20
@@ -33,6 +34,7 @@ class App(object):
         self.broker = broker or alpaca.Alpaca()
         self.trader_dir = trader_dir
         self.data = engine.Data(offline=offline, cache_dir=os.path.join(trader_dir, "cache"), now=now)
+        self.daily = sectors.Daily(self.data)
         self.paper = engine.Paper(os.path.join(trader_dir, "paper.json"), self.data)
         self.lock = threading.Lock()
 
@@ -45,6 +47,11 @@ class App(object):
                 return self.paper.state()
         if path == "/api/pipeline":
             return engine.import_pipeline(self.trader_dir)
+        if path == "/api/sectors":
+            return sectors.overview(self.daily)
+        if path == "/api/sector":
+            return sectors.sector_stocks(self.data, self.daily, one("etf", "").upper(),
+                                         one("universe", 40), one("top", 15))
         if path == "/api/alpaca":
             return self.alpaca_state()
         if path == "/api/info":

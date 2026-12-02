@@ -90,6 +90,11 @@ python3 trader-app/server.py --open        # http://127.0.0.1:8765
   costs, profit factor, drawdown, the equity curve and every trade.
 - **Parameter comparison**: stop rule by target R on the same data, with a
   warning that the best cell is partly luck.
+- **Sector rotation**: the eleven Select Sector SPDR ETFs against SPY: performance
+  by period, a simplified relative rotation graph, distance to the 200 EMA, the pace
+  (excess return per day) and whether it is speeding up. Click a sector and it loads
+  State Street's daily holdings and ranks the biggest 40 by a transparent turnaround
+  score (back at the 200 EMA, reclaim, bounce). The score is this app's own rule.
 - **Time Machine**: the 10,000 replays and the real history, with the fan chart.
 - **Paper account**: a bracket order (entry, stop, target, flat-by) checked
   against your limits like `/trader-risk`, shown as a ticket, and sent only

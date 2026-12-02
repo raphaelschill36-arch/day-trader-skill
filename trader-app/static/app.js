@@ -69,6 +69,7 @@ document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
   if (b.dataset.tab === "paper") loadPaper();
   if (b.dataset.tab === "sweep") runSweep();
   if (b.dataset.tab === "cmp") runCompare();
+  if (b.dataset.tab === "sec") loadSectors();
 });
 
 // ---- backtest
@@ -125,6 +126,81 @@ async function runSweep() {
       + '</table><p class="hint">Zelle: Ø R netto, darunter Trefferquote und Trades. '
       + (best ? "Beste Zelle: " + best.stop_rule + " / " + best.target_r + "R mit " + f2(best.avg_R) + " R. " : "") + esc(r.note) + "</p>";
   } catch (x) { fail(out, x); }
+}
+
+
+// ---- sector rotation
+const PERIODS = [["ret1d", "1 Tag"], ["ret5", "1 Woche"], ["ret20", "1 Monat"], ["ret60", "3 Monate"], ["ret120", "6 Monate"], ["retytd", "YTD"], ["ret250", "1 Jahr"]];
+const pp = v => v == null ? "-" : (v > 0 ? "+" : "") + v.toFixed(2) + " PP";
+const MCOL = {"beschleunigt": "var(--up)", "verliert Tempo": "#e5a23c", "fällt schneller": "var(--dn)", "Abgabe lässt nach": "var(--acc)"};
+const TCOL = {"Rotation rein": "var(--acc)", "Führend": "var(--up)", "Rotation raus": "#e5a23c", "Schwach": "var(--dn)"};
+const QCOL = {Leading: "var(--up)", Improving: "var(--acc)", Weakening: "#e5a23c", Lagging: "var(--dn)"};
+let SEC = {data: null, period: "ret60", pick: null};
+const pc1 = x => x == null ? "-" : (x > 0 ? "+" : "") + (100 * x).toFixed(1) + " %";
+function secBars(rows, key, bench) {
+  const W = 520, rowH = 26, L = 128, R = 52, H = rows.length * rowH + 28;
+  const vals = rows.map(r => r[key] || 0).concat(bench || 0, 0), lo = Math.min(...vals), hi = Math.max(...vals), span = (hi - lo) || 1;
+  const X = v => L + (W - L - R) * (v - lo) / span;
+  let g = '<line x1="' + X(0) + '" x2="' + X(0) + '" y1="4" y2="' + (H - 20) + '" stroke="var(--mute)"/>';
+  if (bench != null) g += '<line x1="' + X(bench) + '" x2="' + X(bench) + '" y1="4" y2="' + (H - 20) + '" stroke="var(--acc)" stroke-dasharray="4 3"/><text x="' + X(bench) + '" y="' + (H - 6) + '" text-anchor="middle" style="fill:var(--acc)">SPY ' + pc1(bench) + "</text>";
+  rows.forEach((r, i) => {
+    const v = r[key] || 0, y = 6 + i * rowH, x0 = X(Math.min(0, v)), w = Math.abs(X(v) - X(0));
+    g += '<g class="pickbar" data-etf="' + r.etf + '" style="cursor:pointer"><rect x="0" y="' + y + '" width="' + W + '" height="' + (rowH - 2) + '" fill="transparent"/><text x="4" y="' + (y + 15) + '" style="fill:var(--fg);font-size:11px">' + r.etf + " " + esc(r.name) + '</text><rect x="' + x0 + '" y="' + (y + 3) + '" width="' + Math.max(1, w) + '" height="' + (rowH - 8) + '" fill="' + (v >= 0 ? "var(--up)" : "var(--dn)") + '" opacity="' + (SEC.pick === r.etf ? 1 : .8) + '"/><text x="' + (v >= 0 ? X(v) + 4 : X(v) - 4) + '" y="' + (y + 15) + '" text-anchor="' + (v >= 0 ? "start" : "end") + '" style="fill:var(--fg)">' + pc1(r[key]) + "</text></g>";
+  });
+  return '<svg viewBox="0 0 ' + W + " " + H + '">' + g + "</svg>";
+}
+function secRrg(rows) {
+  const W = 560, H = 440, L = 40, T = 14, B = 30, R = 14, pts = [].concat(...rows.filter(r => r.rrg).map(r => r.rrg.tail));
+  const rs = pts.map(p => p[0]).concat(100), ms = pts.map(p => p[1]).concat(100), pad = .6;
+  const rx = Math.max(Math.abs(Math.min(...rs) - 100), Math.abs(Math.max(...rs) - 100)) + pad, ry = Math.max(Math.abs(Math.min(...ms) - 100), Math.abs(Math.max(...ms) - 100)) + pad;
+  const X = v => L + (W - L - R) * (v - (100 - rx)) / (2 * rx), Y = v => T + (H - T - B) * (1 - (v - (100 - ry)) / (2 * ry));
+  let g = [["Improving", L, T, "start"], ["Leading", W - R, T, "end"], ["Lagging", L, H - B - 6, "start"], ["Weakening", W - R, H - B - 6, "end"]].map(q => '<text x="' + (q[1] + (q[3] === "start" ? 6 : -6)) + '" y="' + (q[2] + 12) + '" text-anchor="' + q[3] + '" style="fill:' + QCOL[q[0]] + ';font-size:12px;font-weight:600">' + q[0] + "</text>").join("");
+  g += '<line x1="' + X(100) + '" x2="' + X(100) + '" y1="' + T + '" y2="' + (H - B) + '" stroke="var(--line)"/><line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(100) + '" y2="' + Y(100) + '" stroke="var(--line)"/>'
+    + '<text x="' + ((L + W - R) / 2) + '" y="' + (H - 8) + '" text-anchor="middle">Relative Stärke gegen SPY &rarr;</text><text transform="translate(12 ' + ((T + H - B) / 2) + ') rotate(-90)" text-anchor="middle">Momentum &rarr;</text>';
+  rows.filter(r => r.rrg).forEach(r => {
+    const t = r.rrg.tail, col = QCOL[r.rrg.quadrant], last = t[t.length - 1];
+    g += '<g class="pickbar" data-etf="' + r.etf + '" style="cursor:pointer"><polyline fill="none" stroke="' + col + '" stroke-width="1.5" opacity=".55" points="' + t.map(p => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join(" ") + '"/>'
+      + t.slice(0, -1).map(p => '<circle cx="' + X(p[0]) + '" cy="' + Y(p[1]) + '" r="2" fill="' + col + '" opacity=".5"/>').join("")
+      + '<circle cx="' + X(last[0]) + '" cy="' + Y(last[1]) + '" r="' + (SEC.pick === r.etf ? 8 : 6) + '" fill="' + col + '"/><text x="' + (X(last[0]) + 9) + '" y="' + (Y(last[1]) + 4) + '" style="fill:var(--fg);font-size:11px;font-weight:600">' + r.etf + "</text></g>";
+  });
+  return '<svg viewBox="0 0 ' + W + " " + H + '">' + g + "</svg>";
+}
+function spark(c, e) {
+  const w = 110, h = 30, all = c.concat(e.filter(x => x != null)), lo = Math.min(...all), hi = Math.max(...all), n = c.length;
+  const X = i => i / (n - 1) * w, Y = v => h - 2 - (h - 4) * (v - lo) / ((hi - lo) || 1);
+  return '<svg viewBox="0 0 ' + w + " " + h + '" style="width:110px;margin:0;border:0;background:none"><polyline fill="none" stroke="var(--mute)" stroke-dasharray="3 2" points="' + e.map((v, i) => v == null ? "" : X(i).toFixed(1) + "," + Y(v).toFixed(1)).join(" ") + '"/><polyline fill="none" stroke="var(--acc)" stroke-width="1.6" points="' + c.map((v, i) => X(i).toFixed(1) + "," + Y(v).toFixed(1)).join(" ") + '"/></svg>';
+}
+function drawSectors() {
+  const d = SEC.data, key = SEC.period, out = $("#sec-out");
+  const rows = d.sectors.slice().sort((a, b) => (b[key] || 0) - (a[key] || 0)), label = PERIODS.find(p => p[0] === key)[1];
+  $("#sec-periods").innerHTML = PERIODS.map(p => '<button data-k="' + p[0] + '" class="' + (p[0] === key ? "on" : "") + '">' + p[1] + "</button>").join("");
+  $("#sec-periods").querySelectorAll("button").forEach(b => b.onclick = () => { SEC.period = b.dataset.k; drawSectors(); });
+  const grp = t => d.sectors.filter(r => r.tendency === t).map(r => r.etf).join(", ") || "-";
+  out.innerHTML = '<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(210px,1fr))">' + [["Rotation rein (Geld kommt)", "Rotation rein", "var(--acc)"], ["Führend", "Führend", "var(--up)"], ["Rotation raus (Geld geht)", "Rotation raus", "#e5a23c"], ["Schwach", "Schwach", "var(--dn)"]].map(x => '<div class="card"><b style="color:' + x[2] + ';font-size:15px">' + grp(x[1]) + "</b><span>" + x[0] + "</span></div>").join("") + "</div>"
+    + '<p class="hint">Tendenz: der Sektor im Vergleich zu SPY auf 1 Woche, 1 Monat und 3 Monate. Rein = über 3 Monate hinten, aber Woche und Monat vorn. Raus = über 3 Monate vorn, aber Woche und Monat hinten. Tempo = Mehrrendite gegen SPY pro Handelstag in Prozentpunkten (PP). Beschleunigung = Tempo der letzten Woche minus Tempo des letzten Monats: positiv heißt, das Momentum wächst.</p>'
+    + '<div class="grid2"><div><h3>Performance, ' + label + '</h3>' + secBars(rows, key, d.benchmark[key]) + '</div><div><h3>Rotation (letzte 5 Wochen)</h3>' + secRrg(d.sectors) + "</div></div>"
+    + '<p class="hint">Rechts: Wer oben rechts ist, führt und gewinnt an Dynamik. Die Spur zeigt, woher ein Sektor kommt. Links oben "Improving" sind Sektoren, die sich aus der Schwäche herausarbeiten. Vereinfachte Berechnung. Klick auf einen Sektor lädt seine größten Werte.</p>'
+    + '<div class="scroll" style="max-height:none"><table><tr><th>Sektor</th><th>Kurs</th><th>1 Tag</th><th>' + label + '</th><th>zum 200er EMA</th><th>zum 50er EMA</th><th>RSI</th><th>Rotation</th><th>Tendenz vs. SPY</th><th title="Mehrrendite gegen SPY pro Handelstag, in Prozentpunkten">Tempo/Tag 1W</th><th>1M</th><th>3M</th><th title="Tempo 1 Woche minus Tempo 1 Monat">Beschleunigung</th><th>Momentum</th></tr>'
+    + rows.map(r => '<tr class="pick' + (SEC.pick === r.etf ? " on" : "") + '" data-etf="' + r.etf + '"><td><b>' + r.etf + "</b> " + esc(r.name) + "</td><td>" + f2(r.close) + '</td><td class="' + sgn(r.ret1d) + '">' + pc1(r.ret1d) + '</td><td class="' + sgn(r[key]) + '">' + pc1(r[key]) + '</td><td class="' + sgn(r.dist200) + '">' + pc1(r.dist200) + (r.near200 ? '<span class="tag hot">nah am 200er</span>' : "") + '</td><td class="' + sgn(r.dist50) + '">' + pc1(r.dist50) + "</td><td>" + (r.rsi == null ? "-" : r.rsi) + '</td><td style="color:' + (r.rrg ? QCOL[r.rrg.quadrant] : "") + '">' + (r.rrg ? r.rrg.quadrant : "-") + '</td><td title="relativ zu SPY: 1 Woche ' + pc1(r.rel5) + ", 1 Monat " + pc1(r.rel20) + ", 3 Monate " + pc1(r.rel60) + '" style="color:' + (TCOL[r.tendency] || "") + '">' + r.tendency + "</td>" + [r.pace5, r.pace20, r.pace60].map(v => '<td class="' + sgn(v) + '">' + pp(v) + "</td>").join("") + '<td class="' + sgn(r.accel) + '">' + (r.accel == null ? "-" : (r.accel > 0 ? "&#9650; " : "&#9660; ") + pp(r.accel)) + '</td><td style="color:' + (MCOL[r.momentum] || "") + '">' + r.momentum + "</td></tr>").join("")
+    + "</table></div>" + d.errors.map(x => '<div class="err">' + esc(x.symbol + ": " + x.error) + "</div>").join("")
+    + '<p class="hint">Stand ' + d.asof + ". SPY: " + pc1(d.benchmark[key]) + " (" + label + "), " + pc1(d.benchmark.dist200) + " zum 200er EMA. " + esc(d.note) + "</p>";
+  out.querySelectorAll("[data-etf]").forEach(el => el.onclick = () => { SEC.pick = el.dataset.etf; drawSectors(); loadSectorStocks(SEC.pick); });
+}
+async function loadSectors() {
+  const out = $("#sec-out"); if (SEC.data) return;
+  out.innerHTML = '<p class="hint">Lade 12 Kursreihen ...</p>';
+  try { SEC.data = await api("/api/sectors"); drawSectors(); } catch (x) { fail(out, x); }
+}
+async function loadSectorStocks(etf) {
+  const el = $("#sec-stocks"); el.innerHTML = '<p class="hint">Lade Holdings von State Street und die Kurse der größten 40 Werte (beim ersten Mal etwa 15 Sekunden) ...</p>';
+  try {
+    const r = await api("/api/sector?etf=" + etf + "&universe=40&top=15");
+    el.innerHTML = "<h3>" + r.etf + " " + esc(r.name) + ": die 15 mit dem stärksten Turnaround-Bild</h3>"
+      + '<p class="hint">Aus den ' + r.scored + " größten Werten (" + r.weight_covered + " % des Fonds, Holdings vom " + esc(r.holdings_asof) + "). Punkte: +2 am 200er EMA (−8 bis +5 %), +2 200er in den letzten 10 Tagen zurückerobert, +1 über EMA21, +1 dreht nach oben (über EMA9, EMA9 steigt, 5-Tage-Plus), +1 Bounce ab 5 % vom 30-Tage-Tief, +1 mindestens 10 % unter dem 120-Tage-Hoch, −2 tiefer als 15 % unter dem 200er. Gleichstand: näher am 200er zuerst.</p>"
+      + '<div class="scroll" style="max-height:none"><table><tr><th>#</th><th>Wert</th><th>Gewicht</th><th>Kurs</th><th>zum 200er</th><th>5 Tage</th><th>1 Monat</th><th>3 Monate</th><th>Bounce</th><th>vs. Hoch</th><th>RSI</th><th>Punkte</th><th>Verlauf (gestrichelt: 200er)</th></tr>'
+      + r.stocks.map((s, i) => "<tr><td>" + (i + 1) + "</td><td><b>" + s.ticker + "</b> " + esc(s.name.slice(0, 22)) + "</td><td>" + s.weight.toFixed(2) + " %</td><td>" + f2(s.close) + '</td><td class="' + sgn(s.dist200) + '">' + pc1(s.dist200) + '</td><td class="' + sgn(s.ret5) + '">' + pc1(s.ret5) + '</td><td class="' + sgn(s.ret20) + '">' + pc1(s.ret20) + '</td><td class="' + sgn(s.ret60) + '">' + pc1(s.ret60) + '</td><td class="up">' + pc1(s.bounce30) + '</td><td class="dn">' + pc1(s.dd120) + "</td><td>" + s.rsi + "</td><td><b>" + s.score + "</b></td><td>" + spark(s.spark, s.spark200) + "</td></tr>").join("") + "</table></div>"
+      + r.errors.map(x => '<div class="err">' + esc(x.symbol + ": " + x.error) + "</div>").join("") + '<p class="hint">' + esc(r.note) + "</p>";
+  } catch (x) { fail(el, x); }
 }
 
 // ---- indicator comparison

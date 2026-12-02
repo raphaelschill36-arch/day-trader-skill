@@ -35,3 +35,14 @@ svg text{fill:var(--mute);font-size:10px}
 .ticket li{list-style:none}.ok::before{content:"PASS ";color:var(--up);font-weight:700}.no::before{content:"BLOCK ";color:var(--dn);font-weight:700}
 ul{padding:0;margin:6px 0}
 footer{padding:16px;text-align:center;color:var(--mute);font-size:12px}
+
+.periods{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:12px}
+.periods button{background:none;border:1px solid var(--line);color:var(--fg);padding:5px 12px;border-radius:99px;cursor:pointer}
+.periods button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:820px){.grid2{grid-template-columns:1fr}}
+tr.pick{cursor:pointer}tr.pick:hover td{background:var(--panel)}
+.tag{display:inline-block;font-size:10px;border:1px solid var(--line);border-radius:99px;padding:0 6px;margin-left:4px;color:var(--mute)}
+.tag.hot{border-color:var(--acc);color:var(--acc)}
+
+#sec-stocks td:nth-child(2){text-align:left}

@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 import shutil
@@ -143,6 +144,111 @@ class VolVwap(unittest.TestCase):
     def test_exit_counts_add_up(self):
         s = engine.backtest(data(), self.P)["summary"]
         self.assertEqual(s["ema"] + s["stop"] + s["flat"], s["trades"])
+
+
+sectors = load("trader-app", "sectors")
+HOLD = os.path.join(FIX, "trader-app")
+
+
+def fake_chart(path, prices, start=datetime.date(2025, 1, 2)):
+    stamps, closes, d = [], [], start
+    for p in prices:
+        while d.weekday() >= 5:
+            d += datetime.timedelta(days=1)
+        stamps.append(int(datetime.datetime(d.year, d.month, d.day, 15).timestamp()))
+        closes.append(p)
+        d += datetime.timedelta(days=1)
+    doc = {"chart": {"result": [{"meta": {"symbol": "X"}, "timestamp": stamps,
+                                 "indicators": {"quote": [{"close": closes}]}}]}}
+    with open(path, "w") as fh:
+        json.dump(doc, fh)
+
+
+class Sectors(unittest.TestCase):
+    def test_ema_and_rsi_by_hand(self):
+        e = sectors.ema_series([1, 2, 3, 4, 5, 6], 3)
+        self.assertEqual(e[:2], [None, None])
+        self.assertAlmostEqual(e[2], 2.0)
+        self.assertAlmostEqual(e[3], 2.0 + 0.5 * (4 - 2.0))          # alpha = 2 / (3 + 1)
+        self.assertEqual(sectors.rsi([float(i) for i in range(30)]), 100.0)
+        self.assertAlmostEqual(sectors.rsi([1.0, 2.0] * 20, 14), 50.0, delta=5)
+
+    def test_holdings_file_parses(self):
+        with open(os.path.join(HOLD, "XLK-holdings.xlsx"), "rb") as fh:
+            h = sectors.parse_holdings(fh.read())
+        self.assertEqual(h["holdings"][0]["ticker"], "AAPL")
+        self.assertTrue(all(a["weight"] >= b["weight"] for a, b in zip(h["holdings"], h["holdings"][1:])))
+        self.assertTrue(h["asof"].endswith("2026"))
+        self.assertTrue(all(sectors.TICKER.match(x["ticker"]) for x in h["holdings"]))
+
+    def test_score_picks_up_a_reclaim(self):
+        # a stock that fell under its 200 EMA, bottomed, and has just come back over it
+        down = [100 - 0.1 * i for i in range(300)]                    # slow slide, ends at 70
+        up = [70 + 1.5 * i for i in range(1, 25)]                     # sharp recovery
+        tmp = tempfile.mkdtemp()
+        fake_chart(os.path.join(tmp, "AAA-2y1d.json"), down + up)
+        d = engine.Data(offline=tmp)
+        s = sectors.score_stock(sectors.Daily(d).bars("AAA"))
+        self.assertIsNotNone(s)
+        self.assertGreaterEqual(s["score"], 3)
+        self.assertIn("dreht nach oben", s["flags"])
+        # a stock in free fall scores low
+        fall = [100 * (0.99 ** i) for i in range(320)]
+        fake_chart(os.path.join(tmp, "BBB-2y1d.json"), fall)
+        f = sectors.score_stock(sectors.Daily(d).bars("BBB"))
+        self.assertIn("tief unter 200er", f["flags"])
+        self.assertLess(f["score"], s["score"])
+        shutil.rmtree(tmp)
+
+    def test_too_young_is_flagged_not_scored(self):
+        tmp = tempfile.mkdtemp()
+        fake_chart(os.path.join(tmp, "NEW-2y1d.json"), [10 + i * 0.1 for i in range(120)])
+        self.assertIsNone(sectors.score_stock(sectors.Daily(engine.Data(offline=tmp)).bars("NEW")))
+        shutil.rmtree(tmp)
+
+    def test_pace_and_acceleration(self):
+        self.assertAlmostEqual(sectors.pace(0.10, 5), 2.0)          # 10 % in 5 days = 2 points a day
+        self.assertEqual(sectors.momentum_trend(0.4, 0.2, 0.1), "beschleunigt")
+        self.assertEqual(sectors.momentum_trend(0.1, 0.2, 0.3), "verliert Tempo")
+        self.assertEqual(sectors.momentum_trend(-0.4, -0.2, -0.1), "fällt schneller")
+        self.assertEqual(sectors.momentum_trend(-0.1, -0.2, -0.3), "Abgabe lässt nach")
+        self.assertEqual(sectors.momentum_trend(None, 0.2, 0.3), "unklar")
+
+    def test_tendency_and_overview(self):
+        self.assertEqual(sectors.tendency(0.01, 0.02, -0.05), "Rotation rein")
+        self.assertEqual(sectors.tendency(-0.01, -0.02, 0.05), "Rotation raus")
+        self.assertEqual(sectors.tendency(0.01, 0.02, 0.05), "Führend")
+        self.assertEqual(sectors.tendency(-0.01, -0.02, -0.05), "Schwach")
+        tmp = tempfile.mkdtemp()
+        fake_chart(os.path.join(tmp, "SPY-2y1d.json"), [100 + 0.05 * i for i in range(400)])
+        for n, (etf, _) in enumerate(sectors.SECTORS):
+            fake_chart(os.path.join(tmp, "%s-2y1d.json" % etf), [100 + (0.02 + 0.01 * n) * i for i in range(400)])
+        o = sectors.overview(sectors.Daily(engine.Data(offline=tmp)))
+        self.assertEqual(len(o["sectors"]), 11)
+        self.assertEqual(o["errors"], [])
+        xlb, xly = o["sectors"][0], o["sectors"][-1]
+        self.assertGreater(xly["rel60"], xlb["rel60"])
+        self.assertEqual(xly["rrg"]["quadrant"], quadrant_of(xly))
+        shutil.rmtree(tmp)
+
+    def test_sector_endpoint_offline(self):
+        tmp = tempfile.mkdtemp()
+        shutil.copy(os.path.join(HOLD, "XLK-holdings.xlsx"), tmp)
+        d = engine.Data(offline=tmp)
+        h = sectors.load_holdings(d, "XLK")["holdings"][:6]
+        for i, x in enumerate(h):
+            fake_chart(os.path.join(tmp, "%s-2y1d.json" % x["ticker"]), [50 + 0.05 * i + 0.1 * (k % 7) + k * 0.02 for k in range(320)])
+        r = sectors.sector_stocks(d, sectors.Daily(d), "XLK", universe=5, top=3)
+        self.assertEqual(len(r["stocks"]), 3)
+        self.assertEqual(r["scored"], 5)
+        self.assertTrue(all(a["score"] >= b["score"] for a, b in zip(r["stocks"], r["stocks"][1:])))
+        with self.assertRaises(sectors.AppError):
+            sectors.load_holdings(d, "XXX")
+        shutil.rmtree(tmp)
+
+
+def quadrant_of(r):
+    return sectors.quadrant(r["rrg"]["ratio"], r["rrg"]["mom"])
 
 
 class Paper(unittest.TestCase):
