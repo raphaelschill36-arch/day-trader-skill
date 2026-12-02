@@ -82,6 +82,8 @@ only, bound to 127.0.0.1, paper trading only: there is no broker code in it.
 python3 trader-app/server.py --open        # http://127.0.0.1:8765
 ```
 
+On a Mac you can double-click `Gezeiten.command` instead (it pulls the latest code and opens the browser).
+
 The start page is **Gezeiten**, a read-only view of the sector rotation: an animated
 rotation map of the eleven sector ETFs (press play to replay the last half year), a
 ranking by period, the buy-ready ETFs with an entry and exit plan, and a four-year test
