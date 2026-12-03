@@ -452,6 +452,55 @@ class Sectors(unittest.TestCase):
         back = 0.5 * (0.10 - 2 * research.COST) + 0.4 * (-0.08 - 2 * research.COST) + 0.1 * o["time_ret"]
         self.assertAlmostEqual(back, 0.0123, places=6)
 
+    def test_double_bottom_rsi_rebound_and_turn_by_hand(self):
+        # a double bottom: fall to 90, bounce to 100, fall to 91, then turn up
+        o = h = l = c = None
+        path = [100.0] * 60 + [100 - 2 * k for k in range(1, 6)] + [90.0, 92.0, 95.0, 98.0, 100.0, 99.0, 96.0, 94.0, 92.0, 91.0, 92.0, 94.5, 96.0]
+        rows = []
+        for k, x in enumerate(path):
+            rows.append((x, x + 1.0, x - 1.0, x))
+        b = self.bars_from(rows)
+        i = len(path) - 1
+        db = sectors.double_bottom(b, i)
+        self.assertIsNotNone(db)
+        self.assertLess(abs(db["low1"] - db["low2"]) / db["low1"], 0.03)
+        self.assertGreater(db["neckline"], 1.05 * max(db["low1"], db["low2"]))
+        self.assertFalse(db["breakout"])
+        # no second low yet: the series just keeps falling
+        falling = self.bars_from([(100.0 - k, 101.0 - k, 99.0 - k, 100.0 - k) for k in range(70)])
+        self.assertIsNone(sectors.double_bottom(falling, 69))
+        # lows too different: not a double bottom
+        deep = self.bars_from([(x, x + 1.0, x - 1.0, x) for x in [100.0] * 60 + [100 - 3 * k for k in range(1, 6)] + [85.0, 90.0, 95.0, 98.0, 100.0, 99.0, 94.0, 88.0, 80.0, 79.0, 81.0, 84.0, 86.0]])
+        self.assertIsNone(sectors.double_bottom(deep, len(deep["c"]) - 1))
+        # the RSI crosses back above 20 after a dip under it
+        rsi = [50.0] * 12 + [30.0, 18.0, 15.0, 17.0, 19.0, 22.0, 30.0, 35.0]
+        self.assertEqual(sectors.rsi_rebound(rsi, 17), {"level": 20, "low": 15.0})         # 22 is the first value over 20
+        self.assertIsNone(sectors.rsi_rebound(rsi, 18))                                    # not the first bar over the level
+        self.assertIsNone(sectors.rsi_rebound([50.0] * 20, 15))                            # no dip at all
+        self.assertEqual(sectors.rsi_rebound([50.0] * 12 + [35.0, 27.0, 26.0, 29.0, 31.0], 16)["level"], 30)
+        # the sector's first momentum turn needs all four checks
+        up = {"close": 105.0, "ema9": 103.0, "ema9_prev3": 101.0, "ret5": 0.02, "rs": {"chg5": 0.01}}
+        self.assertTrue(sectors.momentum_turn(up)["up"])
+        self.assertFalse(sectors.momentum_turn(dict(up, rs={"chg5": -0.01}))["up"])        # not stronger than the S&P 500
+        self.assertFalse(sectors.momentum_turn(dict(up, ema9_prev3=104.0))["up"])           # the 9 EMA is not rising
+        self.assertFalse(sectors.momentum_turn(dict(up, close=102.0))["up"])                # under the 9 EMA
+
+    def test_user_setup_needs_the_200_zone_and_a_signal(self):
+        path = [100.0] * 20 + [100 - 2 * k for k in range(1, 6)] + [90.0, 92.0, 95.0, 98.0, 100.0, 99.0, 96.0, 94.0, 92.0, 91.0, 92.0, 94.5, 96.0]
+        path = [100.0] * 40 + path
+        b = self.bars_from([(x, x + 1.0, x - 1.0, x) for x in path])
+        last = path[-1]
+        st, warn = sectors.user_setup(b, e200=last * 1.01)               # 1 % under the 200: at the 200
+        self.assertIsNotNone(st)
+        self.assertEqual(st["patterns"][0]["name"], "double_bottom")
+        p = st["plan"]
+        self.assertGreater(p["entry"], last)
+        self.assertLess(p["stop"], 91.0)                                 # under the second low
+        self.assertEqual(p["target_10"], round(p["entry"] * 1.10, 2))
+        self.assertLessEqual(p["qty"] * p["risk_per_share"], 50.0)
+        self.assertIsNone(sectors.user_setup(b, e200=last * 1.15)[0])    # 13 % under the 200: not at it
+        self.assertIsNone(sectors.user_setup(b, e200=last * 0.90)[0])    # 10 % over the 200: not at it
+
     def test_percent_target_trade_by_hand(self):
         research = load("trader-app", "research")
         mk = lambda rows: {k: [r[i] for r in rows] for i, k in enumerate(("o", "h", "l", "c"))}

@@ -304,7 +304,7 @@ def chart_state(b):
         "close": round(c[-1], 2), "date": b["dates"][-1],
         "ret1d": pct_change(c, 1), "ret5": pct_change(c, 5), "ret20": pct_change(c, 20), "ret60": pct_change(c, 60),
         "vol14": vol14(c), "ret120": pct_change(c, 120), "retytd": ytd_return(b), "ret250": pct_change(c, 250),
-        "ema9": ema_series(c, 9)[-1], "dist200": c[-1] / e200 - 1 if e200 else None, "dist50": c[-1] / e50 - 1 if e50 else None,
+        "ema9": ema_series(c, 9)[-1], "ema9_prev3": ema_series(c, 9)[-4], "dist200": c[-1] / e200 - 1 if e200 else None, "dist50": c[-1] / e50 - 1 if e50 else None,
         "rsi": round(rsi(c), 1) if rsi(c) is not None else None,
         "ret10": pct_change(c, 10),
         "flow": flow_state(b),
@@ -415,6 +415,18 @@ def trade_plan(price, vol14_pct, risk_usd, ema9=None):
             "max_positions": 2, "max_total_risk": 2 * risk_usd}
 
 
+def momentum_turn(st):
+    """Has the first momentum turned up? The ETF closes above its 9 EMA, the 9 EMA is rising (against 3 bars ago),
+    the 5-day return is positive and the line sector / S&P 500 has risen over 5 days. Needs no position
+    relative to the 200 EMA: a sector under its 200 can turn up too."""
+    rs = st.get("rs")
+    checks = [("Schluss über dem 9er EMA", st.get("ema9") is not None and st["close"] > st["ema9"]),
+              ("9er EMA steigt", st.get("ema9") is not None and st["ema9"] > st["ema9_prev3"]),
+              ("5 Tage im Plus", st.get("ret5") is not None and st["ret5"] > 0),
+              ("Linie Sektor / S&P 500 steigt", rs is not None and rs["chg5"] > 0)]
+    return {"up": all(ok for _, ok in checks), "checks": [{"check": t, "ok": ok} for t, ok in checks]}
+
+
 def sector_row(etf, name, b, bench, spy0, risk_usd=50.0, with_rrg=True):
     """Everything the page knows about one sector ETF on the last bar of b, measured against the benchmark."""
     spy_flow = spy0["flow"]
@@ -436,6 +448,7 @@ def sector_row(etf, name, b, bench, spy0, risk_usd=50.0, with_rrg=True):
     f["vol_rel"] = None if not f["vol_ratio"] or not spy_flow["vol_ratio"] else f["vol_ratio"] / spy_flow["vol_ratio"]
     st["signal"] = etf_signal(st, risk_usd) if with_rrg else None
     st["comeback"] = comeback(st)
+    st["turn"] = momentum_turn(st)
     return st
 
 
@@ -642,6 +655,104 @@ def long_setup(b, e200, risk_usd=50.0, end=None, rsi_arr=None, quick=False):
             "candles": [[round(b["o"][x], 2), round(b["h"][x], 2), round(b["l"][x], 2), round(b["c"][x], 2)] for x in range(k, n)]}, warn
 
 
+def double_bottom(b, i):
+    """A double bottom that is turning up on bar i, from data up to i only.
+    The second low lies 2 to 8 bars back and is the lowest of the last 8 bars; the first low lies 8 to 45 bars before
+    it; the two lows are within 3 % of each other; the peak between them is at least 5 % above them (the neckline);
+    now the close is at least half an ATR over the second low and above the close two bars ago.
+    Returns {'low1', 'low2', 'neckline', 'bars' (indexes), 'breakout'} or None."""
+    if i < 60:
+        return None
+    l, h, c = b["l"], b["h"], b["c"]
+    lo2 = min(range(i - 8, i - 1), key=lambda k: l[k])
+    if l[lo2] >= min(l[i - 1], l[i]) or i - lo2 < 2:
+        return None
+    lo1 = min(range(max(0, lo2 - 45), lo2 - 7), key=lambda k: l[k])
+    if abs(l[lo2] - l[lo1]) / l[lo1] > 0.03:
+        return None
+    neck = max(h[lo1:lo2 + 1])
+    if neck < max(l[lo1], l[lo2]) * 1.05:
+        return None
+    a = atr(b, 14, i)
+    if c[i] < l[lo2] + 0.5 * a or c[i] <= c[i - 2]:
+        return None
+    return {"low1": l[lo1], "low2": l[lo2], "neckline": neck, "bars": [lo1, lo2, i], "breakout": c[i] > neck}
+
+
+def rsi_rebound(rsi_arr, i):
+    """The RSI was under 20 (or under 30) within the last 10 bars and crosses back above that level on bar i.
+    Returns {'level', 'low'} (the stricter level first) or None."""
+    if i < 12 or rsi_arr[i] is None or rsi_arr[i - 1] is None:
+        return None
+    window = [x for x in rsi_arr[i - 10:i] if x is not None]
+    if not window:
+        return None
+    for level in (20, 30):
+        if min(window) < level and rsi_arr[i] > level >= rsi_arr[i - 1]:
+            return {"level": level, "low": min(window)}
+    return None
+
+
+USER_ZONE = (-0.04, 0.03)        # "at the 200 EMA": from 4 % under to 3 % over
+
+
+def user_setup(b, e200, risk_usd=50.0, end=None, rsi_arr=None):
+    """The stock setup in two steps' second step: the close is AT the 200 EMA (USER_ZONE) and one of these completed
+    on the last or the bar before: a double bottom turning up, a hammer (small body on top, long lower wick, after a
+    fall), the RSI back above 20 (or 30) after a dip under it. A bearish pattern (evening star, hanging man, red
+    marubozu) on those two bars cancels it. Score: double bottom 3, RSI above 20 3, RSI above 30 2, hammer 2, plus 1
+    for a volume of 1.3 x the 20-day average on the signal bar. Returns (setup or None, warnings)."""
+    n = (len(b["c"]) - 1 if end is None else end) + 1
+    price, a = b["c"][n - 1], atr(b, 14, n - 1)
+    dist = price / e200 - 1 if e200 else None
+    if dist is None or not USER_ZONE[0] <= dist <= USER_ZONE[1] or n < 60:
+        return None, []
+    rsi_arr = rsi_arr if rsi_arr is not None else rsi_series(b["c"][:n])
+    k0 = max(0, n - 60)
+    found, warn = [], []
+    for age in (0, 1):
+        i = n - 1 - age
+        for name, d, bars in candle_patterns(b, i, atr(b, 14, i)):
+            if d == "bear":
+                warn.append({"name": name, "label": PATTERN_DE[name], "age": age})
+            elif name == "hammer":
+                found.append({"name": "hammer", "label": "Hammer", "age": age, "bars": [x - k0 for x in bars], "pts": 2, "low": b["l"][i]})
+        db = double_bottom(b, i)
+        if db:
+            found.append({"name": "double_bottom", "label": "Doppelter Boden" + (" (Ausbruch)" if db["breakout"] else ""), "age": age,
+                          "bars": [x - k0 for x in db["bars"]], "pts": 3, "low": db["low2"]})
+        rb = rsi_rebound(rsi_arr, i)
+        if rb:
+            found.append({"name": "rsi%d" % rb["level"], "label": "RSI wieder über %d (Tief %.0f)" % (rb["level"], rb["low"]), "age": age,
+                          "bars": [i - k0], "pts": 3 if rb["level"] == 20 else 2, "low": min(b["l"][max(0, i - 4):i + 1])})
+    if not found or warn:
+        return None, warn
+    seen = {}
+    for x in sorted(found, key=lambda x: x["age"]):          # one entry per signal, the most recent one
+        seen.setdefault(x["name"], x)
+    found = list(seen.values())
+    best = max(found, key=lambda x: (x["pts"], -x["age"]))
+    sig = n - 1 - best["age"]
+    score = sum({x["name"]: x["pts"] for x in found}.values())
+    flags = ["%d Signale zugleich" % len({x["name"] for x in found})] if len({x["name"] for x in found}) > 1 else []
+    vol20 = [x for x in b["v"][max(0, sig - 20):sig] if x]
+    vol_ratio = (b["v"][sig] / (sum(vol20) / len(vol20))) if vol20 and b["v"][sig] else None
+    if vol_ratio and vol_ratio >= 1.3:
+        score += 1
+        flags.append("Volumen \u00D7%.1f" % vol_ratio)
+    entry = round(b["h"][sig] + 0.01, 2)
+    stop = round(min(x["low"] for x in found) - 0.1 * a, 2)
+    risk = entry - stop
+    if risk <= 0:
+        return None, warn
+    return {"patterns": found, "score": score, "flags": flags, "dist200": dist,
+            "plan": {"entry": entry, "stop": stop, "risk_per_share": round(risk, 2), "stop_pct": round(100 * risk / entry, 2),
+                     "target_10": round(entry * 1.10, 2), "target_2r": round(entry + 2 * risk, 2),
+                     "target_ema200": round(e200, 2) if e200 > entry else None,
+                     "qty": int(risk_usd // risk), "risk_usd": risk_usd},
+            "candles": [[round(b["o"][x], 2), round(b["h"][x], 2), round(b["l"][x], 2), round(b["c"][x], 2)] for x in range(k0, n)]}, warn
+
+
 # ---------------------------------------------------------------- the turnaround score
 
 def score_stock(b):
@@ -680,7 +791,8 @@ def score_stock(b):
     n = 120
     e50 = ema_series(c, 50)[-1]
     setup, warn = long_setup(b, e200[-1])
-    return {"setup": setup, "warnings": [w["label"] for w in warn], "dist50": price / e50 - 1, "close": round(price, 2), "date": b["dates"][-1], "dist200": dist, "ret5": r5, "ret20": pct_change(c, 20),
+    mine, _ = user_setup(b, e200[-1])
+    return {"mine": mine, "setup": setup, "warnings": [w["label"] for w in warn], "dist50": price / e50 - 1, "close": round(price, 2), "date": b["dates"][-1], "dist200": dist, "ret5": r5, "ret20": pct_change(c, 20),
             "ret60": pct_change(c, 60), "bounce30": bounce, "dd120": dd, "rsi": round(rsi(c), 1), "score": score, "flags": flags,
             "spark": [round(x, 2) for x in c[-n:]], "spark200": [round(x, 2) for x in e200[-n:]]}
 
@@ -709,6 +821,13 @@ def sector_stocks(data, daily, etf, universe=40, top=15):
                  winner=rel5 > 0 and rel20 > 0 and accel > 0 and s["ret5"] > 0)
         rows.append(dict(s, ticker=x["ticker"], name=x["name"], weight=x["weight"]))
     winners = sorted((r for r in rows if r["winner"]), key=lambda r: -r["accel"])[:top]
+    picks = []
+    for r in rows:
+        if r.get("mine"):
+            e = {k: v for k, v in r.items() if k not in ("spark", "spark200", "flags", "setup")}
+            e["etf"] = etf
+            picks.append(e)
+    picks = sorted(picks, key=lambda r: (-r["mine"]["score"], abs(r["dist200"])))[:10]
     longs = []
     for r in rows:
         if r.get("setup"):
@@ -718,6 +837,7 @@ def sector_stocks(data, daily, etf, universe=40, top=15):
     longs = sorted(longs, key=lambda r: (-r["setup"]["score"], abs(r["dist200"])))[:10]
     for r in rows:
         r.pop("setup", None)
+        r.pop("mine", None)
     wsum = sum(r["weight"] for r in rows) or 1.0
     breadth = {"n": len(rows),
                "pct50": sum(1 for r in rows if r["dist50"] > 0) / len(rows) if rows else None,
@@ -728,7 +848,7 @@ def sector_stocks(data, daily, etf, universe=40, top=15):
     rows.sort(key=lambda r: (-r["score"], abs(r["dist200"]), -r["weight"]))   # same score: closer to the 200 first
     return {"etf": etf, "name": NAMES[etf], "holdings_asof": h["asof"], "holdings_total": len(h["holdings"]),
             "universe": universe, "scored": len(rows), "weight_covered": round(weight_seen, 1),
-            "stocks": rows[:top], "winners": winners, "longs": longs, "breadth": breadth,
+            "stocks": rows[:top], "winners": winners, "longs": longs, "picks": picks, "breadth": breadth,
             "etf_ret": {"ret5": e5, "ret20": e20, "ret60": e60}, "errors": errors,
             "note": "Eigene Punkte-Regel, kein Industriestandard. Sie ordnet, was man sich ansehen kann, "
                     "und sagt nicht, dass es steigt. Kein Finanzrat."}

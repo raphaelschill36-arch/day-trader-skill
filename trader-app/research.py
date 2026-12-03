@@ -798,11 +798,106 @@ def odds_table(res):
     return out
 
 
+# ---------------------------------------------------------------- the two-step idea: sector turns up, then double bottom / hammer / RSI at the 200
+
+def turning_days(sec, spy):
+    """{date: True/False}: has the sector's first momentum turned up on that day (sectors.momentum_turn rules)?
+    Uses only the bars up to each day."""
+    c = sec["c"]
+    e9 = sectors.ema_series(c, 9)
+    spos = {d: i for i, d in enumerate(spy["dates"])}
+    out = {}
+    for i in range(START, len(c)):
+        j = spos.get(sec["dates"][i])
+        if j is None or j < 5 or e9[i] is None or e9[i - 3] is None:
+            continue
+        rs_now, rs_then = c[i] / spy["c"][j], c[i - 5] / spy["c"][j - 5]
+        out[sec["dates"][i]] = bool(c[i] > e9[i] and e9[i] > e9[i - 3] and c[i] / c[i - 5] - 1 > 0 and rs_now / rs_then - 1 > 0)
+    return out
+
+
+def user_signal_days(b, e200, rsi_arr):
+    """Signal bars per group for one stock: the user's setup components that completed on that bar, and the
+    baseline 'any bar at the 200'. Groups: alle, doppelter_boden, hammer, rsi (above 20 or 30), rsi20, zone."""
+    c = b["c"]
+    days = {k: [] for k in ("alle", "doppelter_boden", "hammer", "rsi", "rsi20", "zone")}
+    for s in range(START, len(c) - 2):
+        e = e200[s]
+        if not e or not sectors.USER_ZONE[0] <= c[s] / e - 1 <= sectors.USER_ZONE[1]:
+            continue
+        days["zone"].append(s)
+        st, _ = sectors.user_setup(b, e, end=s, rsi_arr=rsi_arr)
+        if not st:
+            continue
+        names = {x["name"] for x in st["patterns"] if x["age"] == 0}
+        if not names:
+            continue
+        days["alle"].append(s)
+        if "double_bottom" in names:
+            days["doppelter_boden"].append(s)
+        if "hammer" in names:
+            days["hammer"].append(s)
+        if names & {"rsi20", "rsi30"}:
+            days["rsi"].append(s)
+        if "rsi20" in names:
+            days["rsi20"].append(s)
+    return days
+
+
+def user_run(out_path, cache=None, progress=print):
+    d = engine.Data(cache_dir=cache)
+    daily = sectors.Daily(d, ttl=86400, pause=0.15, rng="5y")
+    spy = daily.bars("SPY")
+    turn = {etf: turning_days(daily.bars(etf), spy) for etf, _ in sectors.SECTORS}
+    progress("sector turn days: %s" % {e: "%.0f%%" % (100 * sum(v.values()) / max(1, len(v))) for e, v in turn.items()})
+    per = []
+    for etf, _ in sectors.SECTORS:
+        for x in sectors.load_holdings(d, etf)["holdings"][:40]:
+            try:
+                b = daily.bars(x["ticker"])
+            except sectors.AppError:
+                continue
+            if len(b["c"]) < START + 60:
+                continue
+            e200 = sectors.ema_series(b["c"], 200)
+            per.append((etf, b, user_signal_days(b, e200, sectors.rsi_series(b["c"]))))
+        progress("%s collected (%d stocks)" % (etf, len(per)))
+    gates = {"alle Sektoren": None, "Sektor dreht hoch": True, "Sektor dreht nicht": False}
+    res = {"stocks": len(per), "results": {}}
+    for tg, sp in ((0.10, 0.08), (0.15, 0.08), (0.20, 0.08)):
+        for grp in ("alle", "doppelter_boden", "hammer", "rsi", "rsi20", "zone"):
+            for gname, gv in gates.items():
+                tr = []
+                for etf, b, sd in per:
+                    days = [s for s in sd[grp] if gv is None or turn[etf].get(b["dates"][s], False) == gv]
+                    tr += run_signals(b, days, tg, sp)
+                res["results"]["%s|%s|%d|%d" % (grp, gname, round(tg * 100), round(sp * 100))] = target_stats(tr, tg, sp)
+        progress("target %d%% done" % round(tg * 100))
+    json.dump(res, open(out_path, "w"), indent=1)
+    return res
+
+
+def show_user(r):
+    print("Aktien:", r["stocks"])
+    for tg in (10, 15, 20):
+        print("==== Ziel +%d %%, Stop -8 %%" % tg)
+        for grp in ("alle", "doppelter_boden", "hammer", "rsi", "rsi20", "zone"):
+            for gname in ("alle Sektoren", "Sektor dreht hoch", "Sektor dreht nicht"):
+                v = r["results"]["%s|%s|%d|8" % (grp, gname, tg)]
+                if not v["n"]:
+                    print("  %-16s %-20s n=0" % (grp, gname))
+                    continue
+                print("  %-16s %-20s n=%5d  Ziel %4.1f%% (nötig %4.1f%%, Abstand %+5.1f ±%.1f)  Stop %4.1f%%  Ø Ergebnis %+5.2f%%" % (
+                    grp, gname, v["n"], 100 * v["p_target"], 100 * v["break_even"], 100 * v["edge"], 196 * v["se"], 100 * v["p_stop"], 100 * v["avg_ret"]))
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit("usage: research.py [etf] OUT_JSON [CACHE_DIR]")
     args = sys.argv[1:]
-    if args[0] == "odds":
+    if args[0] == "user":
+        show_user(user_run(args[1], args[2] if len(args) > 2 else None, progress=lambda m: print(m, flush=True)))
+    elif args[0] == "odds":
         json.dump(odds_table(json.load(open(args[1]))), open(args[2], "w"), indent=1)
     elif args[0] == "target":
         show_target(target_run(args[1], args[2] if len(args) > 2 else None, progress=lambda m: print(m, flush=True)))

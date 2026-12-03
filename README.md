@@ -84,7 +84,7 @@ python3 trader-app/server.py --open        # http://127.0.0.1:8765
 
 On a Mac you can double-click `Gezeiten.command` instead (it pulls the latest code and opens the browser).
 
-To check whether the rules have an edge, run `python3 trader-app/research.py result.json` (about 4 minutes; `python3 trader-app/research.py etf result.json` and `... trend result.json` test the sector ETFs themselves (comeback rule and trend rule) on 10 years, , `... momentum result.json` compares slow monthly sector momentum with holding SPY, and `... target result.json` measures how often a trade reaches +10, +15 or +20 percent before its stop): it replays the 200 EMA candle rule on 5 years of daily candles for about 360 stocks and compares it with a no-pattern baseline.
+To check whether the rules have an edge, run `python3 trader-app/research.py result.json` (about 4 minutes; `python3 trader-app/research.py etf result.json` and `... trend result.json` test the sector ETFs themselves (comeback rule and trend rule) on 10 years, , `... momentum result.json` compares slow monthly sector momentum with holding SPY, , `... target result.json` measures how often a trade reaches +10, +15 or +20 percent before its stop, and `... user result.json` tests the two-step setup (sector momentum turns up, then double bottom, hammer or RSI rebound at the 200 EMA)): it replays the 200 EMA candle rule on 5 years of daily candles for about 360 stocks and compares it with a no-pattern baseline.
 
 The start page is **Gezeiten**, a read-only view of the sector rotation: an animated
 rotation map of the eleven sector ETFs (press play to replay the last half year), a
