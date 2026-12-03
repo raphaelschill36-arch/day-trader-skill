@@ -645,11 +645,145 @@ def show_momentum(r):
     print("Kalenderjahre SPY ", " ".join("%s %+.0f%%" % (y, 100 * x) for y, x in r["SPY halten"]["by_year"].items()))
 
 
+# ---------------------------------------------------------------- "make 10 to 20 percent, then get out"
+
+TARGETS, STOPS, HOLD_MAX = (0.10, 0.15, 0.20), (0.05, 0.08, 0.12), 120
+
+
+def pct_trade(b, s, target, stop, hold=HOLD_MAX):
+    """Buy at the open after signal bar s. Sell at +target (limit), at -stop (stop, filled at the open on a gap),
+    or at the close after `hold` bars. The stop wins when one bar touches both. Costs: COST per side."""
+    n = len(b["c"])
+    if s + 2 >= n:
+        return None
+    fill = b["o"][s + 1]
+    tp, sl = fill * (1 + target), fill * (1 - stop)
+    last = min(n - 1, s + 1 + hold)
+    for i in range(s + 1, last + 1):
+        o, h, l, c = b["o"][i], b["h"][i], b["l"][i], b["c"][i]
+        if l <= sl:
+            px, why = (min(o, sl) if i > s + 1 else sl), "stop"
+            break
+        if h >= tp:
+            px, why = (max(o, tp) if i > s + 1 else tp), "target"
+            break
+        if i == last:
+            px, why = c, "zeit"
+    return {"exit_i": i, "days": i - s - 1, "ret": px / fill - 1 - 2 * COST, "why": why}
+
+
+def target_stats(trades, target, stop):
+    n = len(trades)
+    if not n:
+        return {"n": 0}
+    hit = [t for t in trades if t["why"] == "target"]
+    p = len(hit) / n
+    be = stop / (target + stop)
+    rets = [t["ret"] for t in trades]
+    return {"n": n, "p_target": p, "p_stop": sum(1 for t in trades if t["why"] == "stop") / n, "p_time": sum(1 for t in trades if t["why"] == "zeit") / n,
+            "days_target": statistics.mean(t["days"] for t in hit) if hit else None, "avg_ret": statistics.mean(rets), "median_ret": statistics.median(rets),
+            "break_even": be, "edge": p - be, "se": math.sqrt(p * (1 - p) / n)}
+
+
+def run_signals(b, signal_days, target, stop):
+    """One position at a time per signal list: skip signals while the last trade is still open."""
+    out, busy = [], -1
+    for s in signal_days:
+        if s <= busy:
+            continue
+        tr = pct_trade(b, s, target, stop)
+        if tr:
+            busy = tr["exit_i"]
+            out.append(tr)
+    return out
+
+
+def stock_signal_days(b, e200, rsi_arr):
+    """Signal bars per variant for one stock (no overlap handling yet). 'muster' is the long setup of the page with
+    its pattern completed on that bar; 'zone_gruen' any green candle in the 200 zone; 'zone' any bar in the zone;
+    'zufall' every bar."""
+    c = b["c"]
+    days = {"muster": [], "zone_gruen": [], "zone": [], "zufall": []}
+    for s in range(START, len(c) - 2):
+        days["zufall"].append(s)
+        e = e200[s]
+        if not e or not -0.12 <= c[s] / e - 1 <= 0.03:
+            continue
+        days["zone"].append(s)
+        if c[s] > b["o"][s]:
+            days["zone_gruen"].append(s)
+        st, _ = sectors.long_setup(b, e, end=s, rsi_arr=rsi_arr, quick=True)
+        if st and max(x["age"] for x in st["patterns"]) == 0:
+            days["muster"].append(s)
+    return days
+
+
+def target_run(out_path, cache=None, progress=print):
+    d = engine.Data(cache_dir=cache)
+    stocks = sectors.Daily(d, ttl=86400, pause=0.15, rng="5y")
+    res = {"targets": TARGETS, "stops": STOPS, "hold": HOLD_MAX, "stocks": {}, "etf": {}}
+    per_stock = []
+    for etf, _ in sectors.SECTORS:
+        for x in sectors.load_holdings(d, etf)["holdings"][:40]:
+            try:
+                b = stocks.bars(x["ticker"])
+            except sectors.AppError:
+                continue
+            if len(b["c"]) < START + 40:
+                continue
+            e200 = sectors.ema_series(b["c"], 200)
+            per_stock.append((b, stock_signal_days(b, e200, sectors.rsi_series(b["c"]))))
+        progress("%s signals collected (%d stocks)" % (etf, len(per_stock)))
+    for var in ("muster", "zone_gruen", "zone", "zufall"):
+        for tg in TARGETS:
+            for sp in STOPS:
+                tr = [t for b, sd in per_stock for t in run_signals(b, sd[var], tg, sp)]
+                res["stocks"]["%s|%d|%d" % (var, round(tg * 100), round(sp * 100))] = target_stats(tr, tg, sp)
+        progress("stocks %s done" % var)
+    # ETFs
+    etfs = sectors.Daily(d, ttl=86400, pause=0.15, rng="10y")
+    comeback_h, trend_h, bench = sector_histories(etfs)
+    sets = {"zufall": None, "wende": ("Wende", "Kandidat"), "trend": ("stark",)}
+    for var, ok in sets.items():
+        hist = comeback_h if var == "wende" else trend_h
+        for tg in TARGETS:
+            for sp in STOPS:
+                tr = []
+                for etf, labs in hist.items():
+                    b = etfs.bars(etf)
+                    days = [i for i in sorted(labs) if ok is None or labs[i] in ok]
+                    tr += run_signals(b, days, tg, sp)
+                res["etf"]["%s|%d|%d" % (var, round(tg * 100), round(sp * 100))] = target_stats(tr, tg, sp)
+        progress("etf %s done" % var)
+    json.dump(res, open(out_path, "w"), indent=1)
+    return res
+
+
+def show_target(r):
+    def line(k, v):
+        if not v["n"]:
+            return "%-18s n=0" % k
+        return "%-18s n=%5d  Ziel erreicht %4.1f%% (nötig %4.1f%%, Abstand %+5.1f%% ±%.1f)  Stop %4.1f%%  Zeit %4.1f%%  Ø Tage bis Ziel %s  Ø Ergebnis %+5.2f%% pro Trade" % (
+            k, v["n"], 100 * v["p_target"], 100 * v["break_even"], 100 * v["edge"], 196 * v["se"], 100 * v["p_stop"], 100 * v["p_time"],
+            "%.0f" % v["days_target"] if v["days_target"] else "-", 100 * v["avg_ret"])
+    for part, name in (("stocks", "AKTIEN"), ("etf", "SEKTOR-ETFs")):
+        print("====", name)
+        for tg in (10, 15, 20):
+            for sp in (5, 8, 12):
+                print("-- Ziel +%d%%, Stop -%d%%" % (tg, sp))
+                for k, v in r[part].items():
+                    var, a, b_ = k.split("|")
+                    if int(a) == tg and int(b_) == sp:
+                        print("  ", line(var, v))
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit("usage: research.py [etf] OUT_JSON [CACHE_DIR]")
     args = sys.argv[1:]
-    if args[0] == "momentum":
+    if args[0] == "target":
+        show_target(target_run(args[1], args[2] if len(args) > 2 else None, progress=lambda m: print(m, flush=True)))
+    elif args[0] == "momentum":
         show_momentum(momentum_run(args[1], args[2] if len(args) > 2 else None, progress=lambda m: print(m, flush=True)))
     elif args[0] == "trend":
         show_trend(trend_run(args[1], args[2] if len(args) > 2 else None, progress=lambda m: print(m, flush=True)))

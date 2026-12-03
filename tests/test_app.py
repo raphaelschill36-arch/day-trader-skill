@@ -435,6 +435,27 @@ class Sectors(unittest.TestCase):
         self.assertGreater(st["cagr"], 0.2)
         self.assertEqual(sorted(research.month_ends(["2023-01-30", "2023-01-31", "2023-02-01", "2023-02-28", "2023-03-01"])), [1, 3])
 
+    def test_percent_target_trade_by_hand(self):
+        research = load("trader-app", "research")
+        mk = lambda rows: {k: [r[i] for r in rows] for i, k in enumerate(("o", "h", "l", "c"))}
+        flat = (100.0, 101.0, 99.0, 100.0)
+        # signal on bar 0, bought at the open of bar 1 (100); +10 % target at 110, -8 % stop at 92
+        up = research.pct_trade(mk([flat, flat, (101.0, 111.0, 100.0, 109.0)]), 0, 0.10, 0.08)
+        self.assertEqual((up["why"], up["days"]), ("target", 1))
+        self.assertAlmostEqual(up["ret"], 0.10 - 2 * research.COST, places=4)
+        dn = research.pct_trade(mk([flat, flat, (99.0, 100.0, 91.0, 92.5)]), 0, 0.10, 0.08)
+        self.assertEqual(dn["why"], "stop")
+        self.assertAlmostEqual(dn["ret"], -0.08 - 2 * research.COST, places=4)
+        gap = research.pct_trade(mk([flat, flat, (88.0, 89.0, 85.0, 86.0)]), 0, 0.10, 0.08)      # opens under the stop: filled at the open
+        self.assertAlmostEqual(gap["ret"], -0.12 - 2 * research.COST, places=4)
+        both = research.pct_trade(mk([flat, flat, (100.0, 112.0, 90.0, 100.0)]), 0, 0.10, 0.08)  # one bar touches both: the stop counts
+        self.assertEqual(both["why"], "stop")
+        slow = research.pct_trade(mk([flat] * 200), 0, 0.10, 0.08, hold=20)
+        self.assertEqual((slow["why"], slow["days"]), ("zeit", 20))
+        st = research.target_stats([{"why": "target", "days": 10, "ret": 0.1}, {"why": "stop", "days": 3, "ret": -0.08}], 0.10, 0.08)
+        self.assertAlmostEqual(st["break_even"], 0.08 / 0.18)
+        self.assertAlmostEqual(st["p_target"], 0.5)
+
     def test_adjusted_close_is_read(self):
         tmp = tempfile.mkdtemp()
         fake_chart(os.path.join(tmp, "AAA-2y1d.json"), [100 + i * 0.1 for i in range(80)])
