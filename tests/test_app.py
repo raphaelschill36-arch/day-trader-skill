@@ -382,6 +382,26 @@ class Sectors(unittest.TestCase):
         st = research.stats([{"R": 1.0, "days": 2, "why": "target"}, {"R": -1.0, "days": 4, "why": "stop"}, {"R": -1.0, "days": 6, "why": "stop"}])
         self.assertEqual((st["n"], round(st["win"], 3), round(st["avg_R"], 3)), (3, 0.333, -0.333))
 
+    def test_etf_trade_by_hand(self):
+        research = load("trader-app", "research")
+        n = 40
+        base = {"o": [100.0] * n, "h": [100.5] * n, "l": [99.5] * n, "c": [100.0 if i % 2 else 100.2 for i in range(n)]}
+        vol = sectors.vol14(base["c"][:30])
+        dist = max(100.0 * 2 * vol / 100.0, 1.0)
+        # the signal is on bar 29, the buy is at the open of bar 30; bar 31 rallies through the 2R target
+        up = {k: list(v) for k, v in base.items()}
+        up["h"][31] = 100.0 + 2.5 * dist
+        tr = research.etf_trade(up, 29, research.ETF_EXITS["2R/20T"])
+        self.assertEqual(tr["why"], "target")
+        self.assertAlmostEqual(tr["R"], 2.0 - research.COST * 2 * 100.0 / dist, places=3)
+        down = {k: list(v) for k, v in base.items()}
+        down["l"][31] = 100.0 - 1.5 * dist
+        self.assertEqual(research.etf_trade(down, 29, research.ETF_EXITS["2R/20T"])["why"], "stop")
+        quiet = research.etf_trade(base, 29, research.ETF_EXITS["2R/20T"])
+        self.assertEqual(quiet["why"], "zeit")                          # nothing happens: out after the time stop
+        self.assertLess(abs(quiet["R"]), 0.5)
+        self.assertIsNone(research.etf_trade(base, n - 2, research.ETF_EXITS["2R/20T"]))      # no bar left to buy on
+
     def test_long_setup_by_index_equals_the_cut_off_history(self):
         import random as _r
         rnd = _r.Random(11)
