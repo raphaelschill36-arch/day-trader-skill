@@ -362,6 +362,46 @@ class Sectors(unittest.TestCase):
         self.assertIsNone(s2)
         self.assertEqual([x["name"] for x in w2], ["marubozu"])
 
+    def test_research_trade_simulation_by_hand(self):
+        research = load("trader-app", "research")
+        mk = lambda rows: {k: [r[i] for r in rows] for i, k in enumerate(("o", "h", "l", "c"))}
+        plan = {"entry": 10.0, "stop": 9.0}                                    # risk 1.0, 2R target 12.0
+        # signal on bar 0; bar 1 triggers the buy stop and runs to the target on bar 2
+        win = research.simulate(mk([(9.5, 9.9, 9.4, 9.8), (9.9, 10.2, 9.8, 10.1), (10.1, 12.5, 10.0, 12.2)]), 0, plan)
+        self.assertEqual(win["why"], "target")
+        self.assertAlmostEqual(win["R"], 2.0 - research.COST * 2 * 10.0 / 1.0, places=3)
+        # the stop is checked first when one bar touches both
+        both = research.simulate(mk([(9.5, 9.9, 9.4, 9.8), (9.9, 10.2, 9.8, 10.1), (10.1, 12.5, 8.9, 10.0)]), 0, plan)
+        self.assertEqual(both["why"], "stop")
+        self.assertLess(both["R"], -0.99)
+        # a gap over the entry fills at the open, which costs R
+        gap = research.simulate(mk([(9.5, 9.9, 9.4, 9.8), (10.5, 10.8, 10.4, 10.6), (10.6, 10.7, 8.0, 8.5)]), 0, plan)
+        self.assertLess(gap["R"], -1.4)
+        # never triggered: no trade
+        self.assertIsNone(research.simulate(mk([(9.5, 9.9, 9.4, 9.8)] + [(9.6, 9.8, 9.5, 9.7)] * 5), 0, plan))
+        st = research.stats([{"R": 1.0, "days": 2, "why": "target"}, {"R": -1.0, "days": 4, "why": "stop"}, {"R": -1.0, "days": 6, "why": "stop"}])
+        self.assertEqual((st["n"], round(st["win"], 3), round(st["avg_R"], 3)), (3, 0.333, -0.333))
+
+    def test_long_setup_by_index_equals_the_cut_off_history(self):
+        import random as _r
+        rnd = _r.Random(11)
+        o = []; h = []; l = []; c = []; x = 100.0
+        for _ in range(320):
+            op = x * (1 + rnd.gauss(0, 0.004)); cl = op * (1 + rnd.gauss(0, 0.012))
+            o.append(op); c.append(cl); h.append(max(op, cl) * (1 + abs(rnd.gauss(0, 0.004)))); l.append(min(op, cl) * (1 - abs(rnd.gauss(0, 0.004)))); x = cl
+        b = {"o": o, "h": h, "l": l, "c": c, "v": [1000 + rnd.randint(0, 500) for _ in c], "dates": ["d%d" % i for i in range(len(c))]}
+        e200 = sectors.ema_series(c, 200)
+        rsi_arr = sectors.rsi_series(c)
+        checked = 0
+        for s in range(250, 320):
+            cut = {k: v[:s + 1] for k, v in b.items()}
+            a, wa = sectors.long_setup(cut, e200[s])
+            bb, wb = sectors.long_setup(b, e200[s], end=s, rsi_arr=rsi_arr)
+            self.assertEqual(json.dumps(a, sort_keys=True), json.dumps(bb, sort_keys=True), "bar %d" % s)
+            self.assertEqual(wa, wb)
+            checked += a is not None
+        self.assertGreater(checked, 0)                                    # the test saw real setups, not only None
+
     def test_tendency_and_overview(self):
         self.assertEqual(sectors.tendency(0.01, 0.02, -0.05), "Rotation rein")
         self.assertEqual(sectors.tendency(-0.01, -0.02, 0.05), "Rotation raus")

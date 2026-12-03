@@ -412,10 +412,33 @@ def trade_plan(price, vol14_pct, risk_usd, ema9=None):
             "max_positions": 2, "max_total_risk": 2 * risk_usd}
 
 
+def sector_row(etf, name, b, bench, spy0, risk_usd=50.0, with_rrg=True):
+    """Everything the page knows about one sector ETF on the last bar of b, measured against the benchmark."""
+    spy_flow = spy0["flow"]
+    st = chart_state(b)
+    tail = rrg(b, bench) if with_rrg else None
+    for k, sk in (("rel5", "ret5"), ("rel10", "ret10"), ("rel20", "ret20"), ("rel60", "ret60"), ("rel120", "ret120")):
+        st[k] = st[sk] - spy0[sk] if st[sk] is not None and spy0[sk] is not None else None
+    st["tendency"] = tendency(st["rel5"], st["rel20"], st["rel60"])
+    st["pace5"], st["pace20"], st["pace60"] = (pace(st[k], d) for k, d in (("rel5", 5), ("rel20", 20), ("rel60", 60)))
+    st["accel"] = None if st["pace5"] is None or st["pace20"] is None else st["pace5"] - st["pace20"]
+    st["momentum"] = momentum_trend(st["pace5"], st["pace20"], st["pace60"])
+    st.update(etf=etf, name=name, near200=st["dist200"] is not None and abs(st["dist200"]) <= 0.03,
+              rrg=tail and {"tail": tail, "ratio": tail[-1][0], "mom": tail[-1][1],
+                            "quadrant": quadrant(*tail[-1][:2])})
+    st["rs"] = rs_state(b, bench)
+    f = st["flow"]
+    f["cmf_rel"] = None if f["cmf"] is None or spy_flow["cmf"] is None else f["cmf"] - spy_flow["cmf"]
+    f["cmf_rel10"] = None if f["cmf10"] is None or spy_flow["cmf10"] is None else f["cmf10"] - spy_flow["cmf10"]
+    f["vol_rel"] = None if not f["vol_ratio"] or not spy_flow["vol_ratio"] else f["vol_ratio"] / spy_flow["vol_ratio"]
+    st["signal"] = etf_signal(st, risk_usd) if with_rrg else None
+    st["comeback"] = comeback(st)
+    return st
+
+
 def overview(daily, risk_usd=50.0):
     bench = daily.bars(BENCH)
     spy0 = chart_state(bench)
-    spy_flow = spy0["flow"]
     rows, errors = [], []
     for etf, name in SECTORS:
         try:
@@ -423,26 +446,7 @@ def overview(daily, risk_usd=50.0):
         except AppError as e:
             errors.append({"symbol": etf, "error": str(e)})
             continue
-        st = chart_state(b)
-        tail = rrg(b, bench)
-        for k, sk in (("rel5", "ret5"), ("rel10", "ret10"), ("rel20", "ret20"), ("rel60", "ret60"), ("rel120", "ret120")):
-            st[k] = st[sk] - spy0[sk] if st[sk] is not None and spy0[sk] is not None else None
-        st["tendency"] = tendency(st["rel5"], st["rel20"], st["rel60"])
-        st["pace5"], st["pace20"], st["pace60"] = (pace(st[k], d) for k, d in (("rel5", 5), ("rel20", 20), ("rel60", 60)))
-        st["accel"] = None if st["pace5"] is None or st["pace20"] is None else st["pace5"] - st["pace20"]
-        st["momentum"] = momentum_trend(st["pace5"], st["pace20"], st["pace60"])
-        st["signal"] = None
-        st.update(etf=etf, name=name, near200=st["dist200"] is not None and abs(st["dist200"]) <= 0.03,
-                  rrg=tail and {"tail": tail, "ratio": tail[-1][0], "mom": tail[-1][1],
-                                "quadrant": quadrant(*tail[-1][:2])})
-        st["rs"] = rs_state(b, bench)
-        f = st["flow"]
-        f["cmf_rel"] = None if f["cmf"] is None or spy_flow["cmf"] is None else f["cmf"] - spy_flow["cmf"]
-        f["cmf_rel10"] = None if f["cmf10"] is None or spy_flow["cmf10"] is None else f["cmf10"] - spy_flow["cmf10"]
-        f["vol_rel"] = None if not f["vol_ratio"] or not spy_flow["vol_ratio"] else f["vol_ratio"] / spy_flow["vol_ratio"]
-        st["signal"] = etf_signal(st, risk_usd)
-        st["comeback"] = comeback(st)
-        rows.append(st)
+        rows.append(sector_row(etf, name, b, bench, spy0, risk_usd))
     spy = chart_state(bench)
     return {"asof": bench["dates"][-1], "fetched": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"), "benchmark": dict(spy, etf=BENCH), "sectors": rows, "errors": errors,
             "note": "RRG vereinfacht: wöchentliche relative Stärke gegen SPY, nicht die geschützte JdK-Formel."}
@@ -580,17 +584,19 @@ PATTERN_DE = {"marubozu": "Marubozu", "inside_bar": "Inside Bar", "morning_star"
               "evening_star": "Evening Star", "hammer": "Hammer", "hanging_man": "Hanging Man"}
 
 
-def long_setup(b, e200, risk_usd=50.0):
+def long_setup(b, e200, risk_usd=50.0, end=None, rsi_arr=None, quick=False):
     """A long candidate: the price sits at or under the 200 EMA (from 12 % below to 3 % above it) and a bullish
     candle pattern completed on the last or the bar before, with no bearish pattern on those two bars.
     Score: pattern (morning star, bullish marubozu 3, hammer 2, inside bar 1) plus 1 each for a volume of at
     least 1.3 x the 20-day average on the signal bar, an RSI between 30 and 55 that is rising, and a close above
     the signal bar's middle. Plan: buy stop over the signal bar's high, stop under the pattern's low minus a tenth
     of the ATR, targets: the 200 EMA (when above the entry) and 2R. Returns (setup or None, warnings)."""
-    n = len(b["c"])
-    price, a = b["c"][-1], atr(b)
+    n = (len(b["c"]) - 1 if end is None else end) + 1          # the setup is judged on bar n - 1 (no later bar is read)
+    price, a = b["c"][n - 1], atr(b, 14, n - 1)
     dist = price / e200 - 1 if e200 else None
     found, warn = [], []
+    if quick and (dist is None or not -0.12 <= dist <= 0.03):
+        return None, warn
     for age in (0, 1):
         i = n - 1 - age
         for name, d, bars in candle_patterns(b, i, atr(b, 14, i)):
@@ -603,7 +609,7 @@ def long_setup(b, e200, risk_usd=50.0):
     sig = n - 1 - best["age"]
     vol20 = [x for x in b["v"][max(0, sig - 20):sig] if x]
     vol_ratio = (b["v"][sig] / (sum(vol20) / len(vol20))) if vol20 and b["v"][sig] else None
-    rs = [x for x in rsi_series(b["c"])[-4:] if x is not None]
+    rs = [x for x in (rsi_arr if rsi_arr is not None else rsi_series(b["c"][:n]))[max(0, n - 4):n] if x is not None]
     score = pts[best["name"]]
     flags = []
     if vol_ratio and vol_ratio >= 1.3:
