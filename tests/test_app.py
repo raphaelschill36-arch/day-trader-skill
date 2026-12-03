@@ -435,6 +435,23 @@ class Sectors(unittest.TestCase):
         self.assertGreater(st["cagr"], 0.2)
         self.assertEqual(sorted(research.month_ends(["2023-01-30", "2023-01-31", "2023-02-01", "2023-02-28", "2023-03-01"])), [1, 3])
 
+    def test_odds_table_matches_the_measurement(self):
+        research = load("trader-app", "research")
+        with open(os.path.join(ROOT, "trader-app", "static", "odds.json"), encoding="utf-8") as fh:
+            odds = json.load(fh)
+        for src in ("stocks_zufall", "stocks_muster", "etf_zufall"):
+            self.assertEqual(len(odds[src]), 9, src)                        # 3 targets x 3 stops
+            for key, o in odds[src].items():
+                self.assertAlmostEqual(o["p_target"] + o["p_stop"] + o["p_time"], 1.0, places=6, msg=key)
+                tg, sp = [int(x) / 100.0 for x in key.split("|")]
+                avg = o["p_target"] * (tg - 2 * research.COST) + o["p_stop"] * (-sp - 2 * research.COST) + o["p_time"] * o["time_ret"]
+                self.assertLess(abs(avg), 0.06, key)                        # an average trade result of a few percent at most
+        # the solved time-exit return reproduces the measured average
+        res = {"stocks": {"zufall|10|8": {"n": 100, "p_target": 0.5, "p_stop": 0.4, "p_time": 0.1, "days_target": 20.0, "avg_ret": 0.0123}}, "etf": {}}
+        o = research.odds_table(res)["stocks_zufall"]["10|8"]
+        back = 0.5 * (0.10 - 2 * research.COST) + 0.4 * (-0.08 - 2 * research.COST) + 0.1 * o["time_ret"]
+        self.assertAlmostEqual(back, 0.0123, places=6)
+
     def test_percent_target_trade_by_hand(self):
         research = load("trader-app", "research")
         mk = lambda rows: {k: [r[i] for r in rows] for i, k in enumerate(("o", "h", "l", "c"))}
@@ -636,6 +653,11 @@ class Http(unittest.TestCase):
         code, body = self.req("/api/backtest", {"symbols": "TSLA"})
         self.assertEqual(code, 200)
         self.assertGreater(json.loads(body)["summary"]["trades"], 0)
+
+    def test_odds_endpoint(self):
+        code, body = self.req("/api/odds")
+        self.assertEqual(code, 200)
+        self.assertIn("stocks_zufall", json.loads(body))
 
     def test_errors_are_400(self):
         self.assertEqual(self.req("/api/backtest", {"or_minutes": 7})[0], 400)

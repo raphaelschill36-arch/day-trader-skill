@@ -47,6 +47,9 @@ class App(object):
                 return self.paper.state()
         if path == "/api/pipeline":
             return engine.import_pipeline(self.trader_dir)
+        if path == "/api/odds":
+            with open(os.path.join(HERE, "static", "odds.json"), encoding="utf-8") as fh:
+                return json.load(fh)
         if path == "/api/sectors":
             if one("fresh"):
                 self.daily.drop()

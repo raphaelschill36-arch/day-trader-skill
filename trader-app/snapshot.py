@@ -36,6 +36,8 @@ def main(out, cache=None):
         r.pop("trades", None)
         write("backtest-%s.json" % m, r)
         print("backtest", m, r["summary"]["count"], "trades", flush=True)
+    import shutil
+    shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "odds.json"), os.path.join(data_dir, "odds.json"))
     write("meta.json", {"built": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"), "asof": ov["asof"]})
 
 

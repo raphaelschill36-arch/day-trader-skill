@@ -777,11 +777,34 @@ def show_target(r):
                         print("  ", line(var, v))
 
 
+def odds_table(res):
+    """The measured outcome odds for the page's calculator, from a result of target_run.
+    Per source and (target, stop): chance of the target, of the stop, of neither, the average result of the
+    trades that ran out of time (solved from the measured average), and the days to the target."""
+    out = {"meta": {"from": "2022-12", "note": "Gemessen auf Tageskerzen, Einstieg am nächsten Morgen, Verkauf bei Ziel oder Stop oder nach 120 Handelstagen, "
+                    "Kosten 5 Basispunkte je Seite. Aktien: die heutigen 40 größten Werte je Sektor-ETF in einem Bullenmarkt (Überlebens-Verzerrung): "
+                    "die Quoten sind eher zu gut als zu schlecht."}}
+    for src, part, var in (("stocks_zufall", "stocks", "zufall"), ("stocks_muster", "stocks", "muster"), ("etf_zufall", "etf", "zufall")):
+        tab = {}
+        for key, s in res[part].items():
+            v, tg, sp = key.split("|")
+            if v != var or not s.get("n"):
+                continue
+            t, st_ = int(tg) / 100.0, int(sp) / 100.0
+            time_ret = (s["avg_ret"] - s["p_target"] * (t - 2 * COST) - s["p_stop"] * (-st_ - 2 * COST)) / s["p_time"] if s["p_time"] else 0.0
+            tab["%s|%s" % (tg, sp)] = {"p_target": s["p_target"], "p_stop": s["p_stop"], "p_time": s["p_time"], "time_ret": time_ret,
+                                       "days_target": s["days_target"], "n": s["n"]}
+        out[src] = tab
+    return out
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit("usage: research.py [etf] OUT_JSON [CACHE_DIR]")
     args = sys.argv[1:]
-    if args[0] == "target":
+    if args[0] == "odds":
+        json.dump(odds_table(json.load(open(args[1]))), open(args[2], "w"), indent=1)
+    elif args[0] == "target":
         show_target(target_run(args[1], args[2] if len(args) > 2 else None, progress=lambda m: print(m, flush=True)))
     elif args[0] == "momentum":
         show_momentum(momentum_run(args[1], args[2] if len(args) > 2 else None, progress=lambda m: print(m, flush=True)))

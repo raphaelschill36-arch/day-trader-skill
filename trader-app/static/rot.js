@@ -436,6 +436,75 @@ function renderLongs() {
   });
 }
 
+// ---------------------------------------------------------------- trade calculator
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const CALC_COST = 0.001;           // 5 basis points a side
+function calcInputs() {
+  const v = id => $("#" + id).value, n = id => Math.max(0, parseFloat(String(v(id)).replace(",", ".")) || 0);
+  return {account: n("c-account"), risk: n("c-risk") / 100, target: +v("c-target") / 100, stop: +v("c-stop") / 100, source: v("c-source"), trades: +v("c-trades"), size: v("c-size"), wish: n("c-wish") / 100,
+          pT: n("c-pt") / 100, pS: n("c-ps") / 100};
+}
+function oddsFor(i) {
+  if (i.source === "own") { const pT = Math.min(1, i.pT), pS = Math.min(1 - pT, i.pS); return {p_target: pT, p_stop: pS, p_time: 1 - pT - pS, time_ret: 0, days_target: null, n: null}; }
+  return (S.odds[i.source] || {})[Math.round(i.target * 100) + "|" + Math.round(i.stop * 100)] || null;
+}
+function runCalc() {
+  const out = $("#calc-out"); if (!S.odds) return;
+  const i = calcInputs(), o = oddsFor(i);
+  $("#c-own").hidden = i.source !== "own";
+  if (!i.account || !i.risk || !o) { out.innerHTML = '<div class="err">Für diese Auswahl liegt keine Messung vor. Wähle Ziel und Stop aus der Liste oder gib eigene Quoten ein.</div>'; return; }
+  const f = i.size === "all" ? 1 : Math.min(1, i.risk / i.stop), stake = i.account * f;
+  const win = f * (i.target - CALC_COST), loss = f * (i.stop + CALC_COST), tm = f * o.time_ret;
+  const ev = o.p_target * win - o.p_stop * loss + o.p_time * tm, be = i.stop / (i.target + i.stop);
+  const N = 20000, n = i.trades, rnd = rng(7), fin = new Array(N), winsHist = new Array(n + 1).fill(0), streakHist = new Array(n + 2).fill(0);
+  for (let s = 0; s < N; s++) {
+    let e = 1, w = 0, run = 0, best = 0;
+    for (let t = 0; t < n; t++) {
+      const u = rnd();
+      if (u < o.p_target) { e *= 1 + win; w++; run = 0; } else if (u < o.p_target + o.p_stop) { e *= 1 - loss; run++; best = Math.max(best, run); } else { e *= 1 + tm; run = 0; }
+    }
+    fin[s] = e - 1; winsHist[w]++; streakHist[best]++;
+  }
+  fin.sort((a, b) => a - b);
+  const q = p => fin[Math.min(N - 1, Math.floor(p * N))], below = x => fin.filter(v => v < x).length / N, atLeast = x => fin.filter(v => v >= x).length / N;
+  const mean = fin.reduce((a, b) => a + b, 0) / N, streak5 = streakHist.slice(5).reduce((a, b) => a + b, 0) / N;
+  const money = x => usd(i.account * x), P = x => nf(100 * x, 0) + " %";
+  const lo = q(.01), hi = q(.99), bins = 36, bw = (hi - lo) / bins || 1, hist = new Array(bins).fill(0);
+  fin.forEach(v => { hist[Math.max(0, Math.min(bins - 1, Math.floor((Math.min(hi, Math.max(lo, v)) - lo) / bw)))]++; });
+  const hm = Math.max(...hist), W = 560, H = 140, Lm = 6;
+  const xs = v => Lm + (W - 2 * Lm) * (v - lo) / (hi - lo || 1);
+  let g = hist.map((c, k) => { const x0 = lo + k * bw, h = (H - 34) * c / hm; return '<rect x="' + (Lm + (W - 2 * Lm) * k / bins + 1) + '" y="' + (H - 22 - h) + '" width="' + ((W - 2 * Lm) / bins - 2) + '" height="' + h + '" fill="' + (x0 + bw / 2 >= 0 ? "var(--lead)" : "var(--lag)") + '" opacity=".85"/>'; }).join("");
+  g += '<line x1="' + xs(0) + '" x2="' + xs(0) + '" y1="6" y2="' + (H - 22) + '" stroke="var(--muted)"/>' + [lo, q(.5), hi].map((v, k) => '<text x="' + (k === 0 ? Lm : k === 2 ? W - Lm : xs(v)) + '" y="' + (H - 6) + '" text-anchor="' + (k === 0 ? "start" : k === 2 ? "end" : "middle") + '" style="fill:var(--muted);font-size:11px">' + (k === 1 ? "Median " : "") + pct(v, 0) + "</text>").join("");
+  const wmax = Math.max(...winsHist);
+  const wins = winsHist.map((c, k) => '<div class="wrow"><span>' + k + '</span><div class="wbar"><i style="width:' + (100 * c / wmax) + '%"></i></div><b>' + nf(100 * c / N, 1) + " %</b></div>").join("");
+  out.innerHTML = '<div class="cards">'
+    + '<div class="card"><b>' + usd(stake) + '</b><span>Einsatz pro Trade (' + P(f) + ' des Kontos)</span></div>'
+    + '<div class="card"><b class="up">' + money(win) + '</b><span>bei Ziel (' + pct(i.target, 0) + ' auf den Einsatz)</span></div>'
+    + '<div class="card"><b class="dn">' + money(-loss) + '</b><span>bei Stop (' + pct(-i.stop, 0) + ' auf den Einsatz)</span></div>'
+    + '<div class="card"><b>' + P(o.p_target) + '</b><span>erreichen das Ziel (nötig: ' + P(be) + ')' + (o.days_target ? ", nach etwa " + Math.round(o.days_target) + " Tagen" : "") + '</span></div>'
+    + '<div class="card"><b>' + P(o.p_stop) + '</b><span>enden am Stop</span></div>'
+    + '<div class="card"><b>' + P(o.p_time) + '</b><span>laufen ohne Ergebnis aus (nach 120 Tagen raus)</span></div>'
+    + '<div class="card"><b class="' + (ev >= 0 ? "up" : "dn") + '">' + money(ev) + '</b><span>im Schnitt pro Trade (' + pct(ev, 2) + ' des Kontos)</span></div></div>'
+    + "<h3>Nach " + n + " Trades hintereinander</h3><div class=\"cards\">"
+    + '<div class="card"><b>' + money(q(.5)) + '</b><span>Median: ' + pct(q(.5), 1) + '</span></div>'
+    + '<div class="card"><b>' + money(mean) + '</b><span>Mittelwert: ' + pct(mean, 1) + '</span></div>'
+    + '<div class="card"><b class="dn">' + P(below(0)) + '</b><span>enden im Minus</span></div>'
+    + '<div class="card"><b>' + money(q(.1)) + '</b><span>schlechtestes Zehntel: ' + pct(q(.1), 0) + ' oder schlechter</span></div>'
+    + '<div class="card"><b>' + money(q(.9)) + '</b><span>bestes Zehntel: ' + pct(q(.9), 0) + ' oder besser</span></div>'
+    + '<div class="card"><b>' + nf(100 * atLeast(i.wish), 1) + ' %</b><span>erreichen dein Wunschziel von ' + pct(i.wish, 0) + '</span></div>'
+    + '<div class="card"><b>' + P(streak5) + '</b><span>erleben irgendwann 5 Stops in Folge</span></div></div>'
+    + '<div class="grid2"><div><h3>Wie die ' + N.toLocaleString("de-DE") + ' Durchläufe enden</h3><svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Verteilung des Ergebnisses: Median ' + pct(q(.5), 1) + ", " + P(below(0)) + ' im Minus">' + g + '</svg></div>'
+    + '<div><h3>Anzahl der Gewinner unter ' + n + ' Trades</h3><div class="wins">' + wins + "</div></div></div>"
+    + '<p class="note">Annahmen: Die Trades sind unabhängig und folgen den gemessenen Quoten (' + (i.source === "own" ? "eigene Eingabe" : S.odds[i.source] ? "Quelle: Messung, " + (o.n ? o.n.toLocaleString("de-DE") + " Trades" : "") : "") + "). "
+    + (i.size === "all" ? "Du setzt jedes Mal das ganze Konto ein. " : "Der Einsatz wird so gewählt, dass ein Stop dich " + nf(100 * i.risk, 1) + "\u00A0% des Kontos kostet. ") + "Ergebnisse der Zeit-Ausstiege sind aus dem Messwert zurückgerechnet. " + esc(S.odds.meta.note) + " Gaps über Nacht, Steuern und Gebühren über 5 Basispunkte sind nicht eingerechnet. Das ist eine Rechnung mit Annahmen, keine Prognose und keine Anlageberatung.</p>";
+}
+async function initCalc() {
+  const box = $("#calc"); if (!box) return;
+  try { S.odds = await api("/api/odds"); } catch (e) { $("#calc-out").innerHTML = '<div class="err">' + esc(e.message) + "</div>"; return; }
+  box.querySelectorAll("input,select").forEach(el => el.addEventListener("input", () => { clearTimeout(S.calcT); S.calcT = setTimeout(runCalc, 120); }));
+  runCalc();
+}
+
 // ---------------------------------------------------------------- start
 function headline() {
   const ss = S.data.sectors, ready = ss.filter(s => s.signal.signal !== "keins").map(s => s.etf);
@@ -464,7 +533,7 @@ async function start() {
   S.N = Math.min(...S.data.sectors.map(s => s.rrg.tail.length));
   S.data.sectors.forEach(s => s.rrg.tail = s.rrg.tail.slice(-S.N));
   $("#weeks").max = S.N - 1;
-  headline(); seg($("#seg-past"), WIN_PAST, () => S.past, k => { S.past = k; drawRadar(); }); seg($("#seg-now"), WIN_NOW, () => S.now, k => { S.now = k; drawRadar(); }); drawRadar(); buildMap(); buildRank(); buildPeriods(); buildReady(); buildPick(); loadBreadth();
+  headline(); seg($("#seg-past"), WIN_PAST, () => S.past, k => { S.past = k; drawRadar(); }); seg($("#seg-now"), WIN_NOW, () => S.now, k => { S.now = k; drawRadar(); }); drawRadar(); buildMap(); buildRank(); buildPeriods(); buildReady(); buildPick(); loadBreadth(); initCalc();
   render(0); tween(S.N - 1, 5000);
   const play = () => { if (S.t >= S.N - 1.01) { S.t = 0; render(0); } tween(S.N - 1, (S.N - 1 - S.t) / S.speed * 1000, true); };
   $("#play").onclick = () => { if (S.playing) { cancelAnimationFrame(S.raf); setPlaying(false); } else { $("#map").scrollIntoView({behavior: reduce() ? "auto" : "smooth", block: "center"}); play(); } };

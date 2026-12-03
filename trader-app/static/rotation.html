@@ -44,6 +44,28 @@
     <div id="longs-list" class="ready-list"></div>
   </section>
 
+  <section class="card calc" id="calc" aria-labelledby="calc-title">
+    <div class="card-head">
+      <h2 id="calc-title">Trade-Rechner: was bringen vier, zehn oder zwanzig Trades?</h2>
+      <p class="hint">Mit den gemessenen Trefferquoten aus fünf Jahren Tageskerzen. Stell Konto, Risiko, Ziel und Stop ein und sieh, wie oft das Ziel erreicht wird und wo du nach mehreren Trades landest.</p>
+    </div>
+    <div class="calc-grid">
+      <label>Konto in Dollar<input id="c-account" type="number" inputmode="decimal" min="100" step="100" value="10000"></label>
+      <label>Risiko pro Trade in % des Kontos<input id="c-risk" type="number" inputmode="decimal" min="0.1" max="100" step="0.1" value="1.5"></label>
+      <label>Ziel pro Trade<select id="c-target"><option value="10">+10 %</option><option value="15" selected>+15 %</option><option value="20">+20 %</option></select></label>
+      <label>Stop pro Trade<select id="c-stop"><option value="5">&minus;5 %</option><option value="8" selected>&minus;8 %</option><option value="12">&minus;12 %</option></select></label>
+      <label>Quote aus der Messung für<select id="c-source"><option value="stocks_zufall">Aktien, beliebiger Einstieg</option><option value="stocks_muster">Aktien, Muster am 200er</option><option value="etf_zufall">Sektor-ETFs, beliebiger Einstieg</option><option value="own">Eigene Quoten</option></select></label>
+      <label>Anzahl Trades hintereinander<select id="c-trades"><option value="4">4</option><option value="10" selected>10</option><option value="20">20</option><option value="50">50</option></select></label>
+      <label>Einsatz<select id="c-size"><option value="risk">nach Risiko (Stop kostet das Risiko)</option><option value="all">jedes Mal das ganze Konto</option></select></label>
+      <label>Wunschziel am Ende in %<input id="c-wish" type="number" inputmode="decimal" min="1" step="5" value="80"></label>
+      <div class="own" id="c-own" hidden>
+        <label>Eigene Quote Ziel in %<input id="c-pt" type="number" inputmode="decimal" min="0" max="100" step="1" value="40"></label>
+        <label>Eigene Quote Stop in %<input id="c-ps" type="number" inputmode="decimal" min="0" max="100" step="1" value="50"></label>
+      </div>
+    </div>
+    <div id="calc-out" class="calc-out" aria-live="polite"><div class="skel"></div></div>
+  </section>
+
   <section class="pick" aria-labelledby="pick-title">
     <div class="sect-head" style="margin-top:6px">
       <h2 id="pick-title">Heute zur Auswahl</h2>

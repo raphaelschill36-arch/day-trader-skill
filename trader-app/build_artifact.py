@@ -37,7 +37,7 @@ def build(out):
     body = swap(body, '<footer class="foot">Kein Finanzrat.',
                 '<footer class="foot">Dies ist eine gespeicherte Momentaufnahme, keine Live-Ansicht. Frischere Kurse gibt es in der lokalen App oder indem Claude die Seite neu veröffentlicht. Kein Finanzrat.')
     js = swap(js, 'const api = async (p) => { const r = await fetch(p), j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j; };',
-              'const FILES = p => p.startsWith("/api/sectors") ? "data/sectors.json" : p.startsWith("/api/sector?") ? "data/sector-" + new URLSearchParams(p.split("?")[1]).get("etf") + ".json" : p.startsWith("/api/rotation-backtest") ? "data/backtest-" + (p.includes("min=mittel") ? "mittel" : "stark") + ".json" : p;\n'
+              'const FILES = p => p.startsWith("/api/sectors") ? "data/sectors.json" : p.startsWith("/api/sector?") ? "data/sector-" + new URLSearchParams(p.split("?")[1]).get("etf") + ".json" : p.startsWith("/api/odds") ? "data/odds.json" : p.startsWith("/api/rotation-backtest") ? "data/backtest-" + (p.includes("min=mittel") ? "mittel" : "stark") + ".json" : p;\n'
               'const api = async (p) => { const r = await fetch(FILES(p)); if (!r.ok) throw new Error("Datei nicht gefunden: " + FILES(p)); return r.json(); };')
     js = swap(js, '  $("#refresh").onclick = async e => { e.target.disabled = true; e.target.textContent = "Lade ..."; try { await api("/api/sectors?fresh=1"); } catch (x) {} location.reload(); };\n', "")
     js = swap(js, '"Kurse vom " + dayY(S.data.asof) + ", abgerufen "', '"Momentaufnahme: Kurse vom " + dayY(S.data.asof) + ", abgerufen "')
