@@ -389,9 +389,51 @@ function radarInfo(s, rp, rn) {
 async function loadBreadth() {
   const first = S.data.sectors.slice().sort((a, b) => LABEL_SEQ[a.comeback.label] - LABEL_SEQ[b.comeback.label] || b.comeback.score - a.comeback.score);
   for (const s of first) {
-    try { const r = await sectorData(s.etf); S.breadth[s.etf] = r.breadth; } catch (e) { S.breadth[s.etf] = null; }
-    drawRadarSoon();
+    try { const r = await sectorData(s.etf); S.breadth[s.etf] = r.breadth; S.longs[s.etf] = r.longs || []; } catch (e) { S.breadth[s.etf] = null; S.longs[s.etf] = []; }
+    drawRadarSoon(); renderLongsSoon();
   }
+}
+
+// ---------------------------------------------------------------- long candidates at the 200 EMA with a reversal candle
+S.longs = {};
+let longsTimer = 0;
+function renderLongsSoon() { clearTimeout(longsTimer); longsTimer = setTimeout(renderLongs, 200); }
+function candleSvg(setup, e200) {
+  const c = setup.candles, p = setup.plan, W = 260, H = 118, L = 4, R = 84, T = 8, B = 20, n = c.length;
+  const lo = Math.min(...c.map(k => k[2]), p.stop, e200), hi = Math.max(...c.map(k => k[1]), p.entry, e200), pad = (hi - lo) * .06 || 1;
+  const Y = v => T + (H - T - B) * (1 - (v - (lo - pad)) / (hi - lo + 2 * pad)), X = i => L + (W - L - R) * (i + .5) / n, bw = Math.max(3, (W - L - R) / n * .62);
+  let g = "";
+  const marked = new Set([].concat(...setup.patterns.map(x => x.bars)));
+  const first = Math.min(...marked), last = Math.max(...marked);
+  g += '<rect x="' + (X(first) - bw) + '" y="' + T + '" width="' + (X(last) - X(first) + 2 * bw) + '" height="' + (H - T - B) + '" rx="4" fill="var(--lead)" opacity=".10"/>';
+  const line = (v, col, txt, dash) => '<line x1="' + L + '" x2="' + (W - R + 4) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="' + col + '" stroke-width="1.2"' + (dash ? ' stroke-dasharray="4 3"' : "") + '/><text x="' + (W - R + 7) + '" y="' + (Y(v) + 3.5) + '" style="fill:' + col + ';font-size:10px">' + txt + "</text>";
+  g += line(e200, "var(--muted)", "200er " + px(e200), true) + line(p.entry, "var(--text)", "Ein " + px(p.entry), true) + line(p.stop, "var(--lag)", "Stop " + px(p.stop), true);
+  c.forEach((k, i) => { const up = k[3] >= k[0], col = up ? "var(--lead)" : "var(--lag)", top = Math.max(k[0], k[3]), bot = Math.min(k[0], k[3]);
+    g += '<line x1="' + X(i) + '" x2="' + X(i) + '" y1="' + Y(k[1]) + '" y2="' + Y(k[2]) + '" stroke="' + col + '" stroke-width="1.3"/><rect x="' + (X(i) - bw / 2) + '" y="' + Y(top) + '" width="' + bw + '" height="' + Math.max(1.2, Y(bot) - Y(top)) + '" fill="' + col + '"/>'; });
+  g += '<text x="' + (X(first) - bw) + '" y="' + (H - 6) + '" style="fill:var(--text);font-size:10.5px;font-weight:700">' + esc(setup.patterns.map(x => x.label).join(" + ")) + "</text>";
+  return '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Kerzenchart der letzten 20 Tage mit ' + esc(setup.patterns.map(x => x.label).join(", ")) + '">' + g + "</svg>";
+}
+function renderLongs() {
+  const box = $("#longs-list"), prog = $("#longs-progress"); if (!box || !S.data) return;
+  const done = Object.keys(S.longs).length, total = S.data.sectors.length, all = [];
+  for (const etf in S.longs) (S.longs[etf] || []).forEach(l => all.push(l));
+  const sec = etf => S.data.sectors.find(s => s.etf === etf);
+  const bonus = l => LABEL_SEQ[sec(l.etf).comeback.label] < 3 ? 1 : 0;
+  all.sort((a, b) => b.setup.score - a.setup.score || bonus(b) - bonus(a) || Math.abs(a.dist200) - Math.abs(b.dist200));
+  prog.textContent = done < total ? "Durchsuche die Bestände: " + done + " von " + total + " Sektoren (die ersten Treffer erscheinen sofort) ..." : all.length + " Treffer aus den 40 größten Werten jedes Sektors.";
+  box.innerHTML = "";
+  if (!all.length && done >= total) { const e = document.createElement("div"); e.className = "empty"; e.textContent = "Zurzeit zeigt keine Aktie aus den großen Beständen eine bullische Umkehrkerze am oder unter dem 200er EMA."; box.appendChild(e); return; }
+  all.slice(0, 12).forEach(l => {
+    const st = l.setup, p = st.plan, s = sec(l.etf), e200 = l.close / (1 + l.dist200), b = document.createElement("button");
+    b.type = "button"; b.className = "rcard lcard";
+    b.innerHTML = "<div><h3>" + l.ticker + ' <span style="font:400 14px var(--sans);color:var(--muted)">' + esc(l.name.slice(0, 22)) + '</span></h3><div class="chips" style="margin-top:6px">'
+      + st.patterns.map(x => '<span class="chip lead">' + esc(x.label) + (x.age ? " (gestern)" : "") + "</span>").join("") + '<span class="chip sig">' + l.etf + " " + esc(s.name) + "</span>" + (bonus(l) ? '<span class="chip impr">Sektor dreht</span>' : "") + "</div>"
+      + "<p><b>" + px(l.close) + " $</b> · " + pct(l.dist200) + " zum 200er · RSI " + nf(l.rsi, 0) + " · Punkte <b>" + st.score + "</b>" + (st.flags.length ? " (" + esc(st.flags.join(", ")) + ")" : "") + "</p>"
+      + "<p><b>Plan:</b> Einstieg über " + px(p.entry) + " (Buy-Stop), Stop " + px(p.stop) + " (" + nf(-p.stop_pct, 1, true) + "&nbsp;%)" + (p.target_ema200 ? ", Ziel 200er " + px(p.target_ema200) + " (" + nf(p.rr_ema200, 1) + " R)" : "") + ", 2R " + px(p.target_2r) + ". " + p.qty + " Stück bei " + usd(p.risk_usd) + " Risiko.</p></div>" + candleSvg(st, e200);
+    b.setAttribute("aria-label", l.ticker + ", " + st.patterns.map(x => x.label).join(" und ") + ", " + pct(l.dist200) + " zum 200er, Punkte " + st.score + ", Sektor " + s.name + " öffnen");
+    b.addEventListener("click", () => openSheet(l.etf));
+    box.appendChild(b);
+  });
 }
 
 // ---------------------------------------------------------------- start

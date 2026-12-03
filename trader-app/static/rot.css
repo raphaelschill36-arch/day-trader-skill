@@ -196,3 +196,10 @@ h2{margin:0;font:600 19px/1.2 var(--serif)}
 .ctl-pair{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 @media (max-width:700px){.ctl-pair{width:100%}.ctl-pair .seg{flex:1}.ctl-pair .seg button{flex:1;padding:0 6px}.dock{gap:8px 10px}}
 .rank-card .seg{display:inline-flex}
+
+.lcard{grid-template-columns:1fr 260px}
+.lcard svg{width:260px;height:auto;align-self:center}
+@media (max-width:420px){.lcard{grid-template-columns:1fr}.lcard svg{width:100%}}
+.ready-list:has(.lcard){grid-template-columns:repeat(auto-fill,minmax(min(100%,470px),1fr))}
+
+.longs{margin-bottom:34px}

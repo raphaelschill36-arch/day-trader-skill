@@ -307,6 +307,61 @@ class Sectors(unittest.TestCase):
         self.assertEqual(sectors.comeback(flat)["label"], "keine")
         self.assertEqual(sectors.comeback({"rel60": -0.1, "rs": None, "flow": {}})["label"], "unklar")
 
+    def bars_from(self, ohlc):
+        return {"o": [x[0] for x in ohlc], "h": [x[1] for x in ohlc], "l": [x[2] for x in ohlc], "c": [x[3] for x in ohlc],
+                "v": [1000] * len(ohlc), "dates": ["d%d" % i for i in range(len(ohlc))]}
+
+    def test_candle_patterns_by_hand(self):
+        # ten quiet bars with a range of 2 (ATR about 2), then the pattern under test
+        base = [(100.0, 101.0, 99.0, 100.0)] * 10
+        names = lambda bars: sorted((n, d) for n, d, _ in sectors.candle_patterns(self.bars_from(bars), len(bars) - 1, 2.0))
+        # bullish marubozu: body is the whole range, range 3 >= 1.2 x ATR
+        self.assertIn(("marubozu", "bull"), names(base + [(100.0, 103.0, 100.0, 103.0)]))
+        self.assertIn(("marubozu", "bear"), names(base + [(103.0, 103.0, 100.0, 100.0)]))
+        self.assertNotIn(("marubozu", "bull"), names(base + [(100.0, 103.0, 99.0, 102.0)]))      # wicks too long
+        # inside bar: the mother bar is long (4 >= ATR), the last bar sits inside it
+        self.assertIn(("inside_bar", "bull"), names(base + [(98.0, 102.0, 98.0, 101.0), (100.0, 101.0, 99.0, 100.5)]))
+        self.assertNotIn(("inside_bar", "bull"), names(base + [(98.0, 102.0, 98.0, 101.0), (100.0, 103.0, 99.0, 100.5)]))
+        # morning star: long red, small star below, green closing above the red candle's middle
+        ms = base + [(104.0, 104.5, 99.5, 100.0), (99.0, 99.6, 98.4, 99.2), (99.5, 103.5, 99.3, 103.0)]
+        self.assertIn(("morning_star", "bull"), names(ms))
+        # evening star: the mirror image
+        es = base + [(100.0, 104.5, 99.5, 104.0), (105.0, 105.6, 104.4, 104.8), (104.5, 104.7, 100.5, 101.0)]
+        self.assertIn(("evening_star", "bear"), names(es))
+        self.assertNotIn(("morning_star", "bull"), names(es))
+        # same shape twice: after a fall it is a hammer, after a rise a hanging man
+        shape = (100.0, 100.3, 97.0, 100.2)          # small body on top, long lower wick, almost no upper wick
+        fall = [(110.0 - i, 111.0 - i, 109.0 - i, 110.0 - i) for i in range(8)] + [(102.0, 103.0, 101.0, 102.0)]
+        rise = [(100.0 + i, 101.0 + i, 99.0 + i, 100.0 + i) for i in range(8)] + [(108.0, 109.0, 107.0, 108.0)]
+        shape_fall = (101.0, 101.3, 98.0, 101.2)
+        shape_rise = (109.0, 109.3, 106.0, 109.2)
+        self.assertIn(("hammer", "bull"), names(fall + [shape_fall]))
+        self.assertIn(("hanging_man", "bear"), names(rise + [shape_rise]))
+
+    def test_long_setup_needs_the_200_zone_and_no_bearish_warning(self):
+        # 30 flat bars at 100, then a strong green marubozu on the last bar
+        flat = [(100.0, 101.0, 99.0, 100.0)] * 30
+        maru = self.bars_from(flat + [(100.0, 103.5, 100.0, 103.5)])
+        maru["v"][-1] = 3000
+        setup, warn = sectors.long_setup(maru, e200=104.0)           # price 103.5 is just under the 200
+        self.assertIsNotNone(setup)
+        self.assertEqual(setup["patterns"][0]["name"], "marubozu")
+        self.assertGreaterEqual(setup["score"], 4)                   # 3 for the pattern, 1 for the volume at least
+        p = setup["plan"]
+        self.assertGreater(p["entry"], 103.5)                        # buy stop over the signal bar's high
+        self.assertLess(p["stop"], 100.0)                            # under the pattern's low
+        self.assertEqual(p["target_ema200"], 104.0)
+        self.assertEqual(p["target_2r"], round(p["entry"] + 2 * p["risk_per_share"], 2))
+        self.assertLessEqual(p["qty"] * p["risk_per_share"], 50.0)
+        self.assertEqual(len(setup["candles"]), 20)
+        self.assertIsNone(sectors.long_setup(maru, e200=90.0)[0])    # 15 % above the 200: not at it
+        self.assertIsNone(sectors.long_setup(maru, e200=130.0)[0])   # 20 % below the 200: too deep
+        # a bearish marubozu the day before cancels the setup
+        both = self.bars_from(flat + [(103.5, 103.5, 100.0, 100.0), (100.0, 103.5, 100.0, 103.5)])
+        s2, w2 = sectors.long_setup(both, e200=104.0)
+        self.assertIsNone(s2)
+        self.assertEqual([x["name"] for x in w2], ["marubozu"])
+
     def test_tendency_and_overview(self):
         self.assertEqual(sectors.tendency(0.01, 0.02, -0.05), "Rotation rein")
         self.assertEqual(sectors.tendency(-0.01, -0.02, 0.05), "Rotation raus")

@@ -201,26 +201,28 @@ class Daily(object):
             if datetime.datetime.utcfromtimestamp(stamps[-1]).date() == datetime.datetime.utcfromtimestamp(live_t).date():
                 closes[-1] = float(live)
         q = res["indicators"]["quote"][0]
-        highs, lows, vols = q.get("high") or [], q.get("low") or [], q.get("volume") or []
-        dates, c, hi, lo, vo = [], [], [], [], []
+        opens, highs, lows, vols = q.get("open") or [], q.get("high") or [], q.get("low") or [], q.get("volume") or []
+        dates, c, op, hi, lo, vo = [], [], [], [], [], []
         for i, (ts, x) in enumerate(zip(stamps, closes)):
             if x is None:
                 continue
+            o = opens[i] if i < len(opens) and opens[i] is not None else x
             h = highs[i] if i < len(highs) and highs[i] is not None else x
             l = lows[i] if i < len(lows) and lows[i] is not None else x
             v = vols[i] if i < len(vols) else None
             d = datetime.datetime.utcfromtimestamp(ts).date().isoformat()
             if dates and dates[-1] == d:
-                c[-1], hi[-1], lo[-1], vo[-1] = x, h, l, v      # a live tick on the same day replaces the earlier value
+                c[-1], op[-1], hi[-1], lo[-1], vo[-1] = x, o, h, l, v      # a live tick on the same day replaces the earlier value
             else:
                 dates.append(d)
                 c.append(float(x))
+                op.append(float(o))
                 hi.append(float(h))
                 lo.append(float(l))
                 vo.append(v)
         if len(c) < 60:
             raise AppError("only %d daily bars for %s" % (len(c), sym))
-        return {"dates": dates, "c": c, "h": hi, "l": lo, "v": vo}
+        return {"dates": dates, "o": op, "c": c, "h": hi, "l": lo, "v": vo}
 
 
 # ---------------------------------------------------------------- the sector overview
@@ -522,6 +524,115 @@ def load_holdings(data, etf, ttl=86400):
     return parsed
 
 
+# ---------------------------------------------------------------- candle patterns and the long setup
+
+def atr(b, n=14, end=None):
+    """Average true range over the n bars ending at index `end` (default: the last bar)."""
+    end = len(b["c"]) - 1 if end is None else end
+    tr = []
+    for i in range(max(1, end - n + 1), end + 1):
+        tr.append(max(b["h"][i] - b["l"][i], abs(b["h"][i] - b["c"][i - 1]), abs(b["l"][i] - b["c"][i - 1])))
+    return sum(tr) / len(tr) if tr else 0.0
+
+
+def candle_patterns(b, i, a):
+    """Patterns that COMPLETE on bar i (a = average true range at that time). Each is (name, direction, bars used).
+    The five from the chart sheet, in daily candles:
+      marubozu     body at least 85 % of the range and the range at least 1.2 x ATR, bullish or bearish
+      inside_bar   high below the bar before and low above it, and that mother bar is at least 1 x ATR long
+      morning_star long red candle, a small star below it, then a green candle closing above the red one's middle
+      evening_star the mirror image: long green, small star above, red candle closing below the green one's middle
+      hammer / hanging_man  same shape (small body in the top third, lower wick at least twice the body, almost no
+                   upper wick): after a fall (close under the close 5 bars ago) it is a hammer (bullish), after a
+                   rise a hanging man (bearish)."""
+    o, h, l, c = b["o"], b["h"], b["l"], b["c"]
+    out = []
+    rng = h[i] - l[i]
+    body = abs(c[i] - o[i])
+    if rng <= 0 or a <= 0:
+        return out
+    if rng >= 1.2 * a and body >= 0.85 * rng:
+        out.append(("marubozu", "bull" if c[i] > o[i] else "bear", [i]))
+    if i >= 1 and h[i] < h[i - 1] and l[i] > l[i - 1] and (h[i - 1] - l[i - 1]) >= a:
+        out.append(("inside_bar", "bull", [i - 1, i]))
+    if i >= 2:
+        r0, b0 = h[i - 2] - l[i - 2], abs(c[i - 2] - o[i - 2])
+        star = abs(c[i - 1] - o[i - 1])
+        long0 = r0 >= a and b0 >= 0.6 * r0
+        if long0 and c[i - 2] < o[i - 2] and star <= 0.3 * b0 and max(o[i - 1], c[i - 1]) <= c[i - 2] + 0.1 * b0 \
+                and c[i] > o[i] and c[i] > (o[i - 2] + c[i - 2]) / 2:
+            out.append(("morning_star", "bull", [i - 2, i - 1, i]))
+        if long0 and c[i - 2] > o[i - 2] and star <= 0.3 * b0 and min(o[i - 1], c[i - 1]) >= c[i - 2] - 0.1 * b0 \
+                and c[i] < o[i] and c[i] < (o[i - 2] + c[i - 2]) / 2:
+            out.append(("evening_star", "bear", [i - 2, i - 1, i]))
+    if i >= 6 and rng >= 0.8 * a:
+        top, bot = max(o[i], c[i]), min(o[i], c[i])
+        lower, upper = bot - l[i], h[i] - top
+        if lower >= 2 * max(body, 0.02 * rng) and upper <= max(0.1 * rng, 0.5 * body) and bot >= l[i] + 0.6 * rng:
+            if c[i - 1] < c[i - 6]:
+                out.append(("hammer", "bull", [i]))
+            elif c[i - 1] > c[i - 6]:
+                out.append(("hanging_man", "bear", [i]))
+    return out
+
+
+PATTERN_DE = {"marubozu": "Marubozu", "inside_bar": "Inside Bar", "morning_star": "Morning Star",
+              "evening_star": "Evening Star", "hammer": "Hammer", "hanging_man": "Hanging Man"}
+
+
+def long_setup(b, e200, risk_usd=50.0):
+    """A long candidate: the price sits at or under the 200 EMA (from 12 % below to 3 % above it) and a bullish
+    candle pattern completed on the last or the bar before, with no bearish pattern on those two bars.
+    Score: pattern (morning star, bullish marubozu 3, hammer 2, inside bar 1) plus 1 each for a volume of at
+    least 1.3 x the 20-day average on the signal bar, an RSI between 30 and 55 that is rising, and a close above
+    the signal bar's middle. Plan: buy stop over the signal bar's high, stop under the pattern's low minus a tenth
+    of the ATR, targets: the 200 EMA (when above the entry) and 2R. Returns (setup or None, warnings)."""
+    n = len(b["c"])
+    price, a = b["c"][-1], atr(b)
+    dist = price / e200 - 1 if e200 else None
+    found, warn = [], []
+    for age in (0, 1):
+        i = n - 1 - age
+        for name, d, bars in candle_patterns(b, i, atr(b, 14, i)):
+            item = {"name": name, "label": PATTERN_DE[name], "age": age, "bars": [x - (n - 20) for x in bars]}
+            (found if d == "bull" else warn).append(item)
+    if dist is None or not -0.12 <= dist <= 0.03 or not found or warn:
+        return None, warn
+    pts = {"morning_star": 3, "marubozu": 3, "hammer": 2, "inside_bar": 1}
+    best = max(found, key=lambda x: (pts[x["name"]], -x["age"]))
+    sig = n - 1 - best["age"]
+    vol20 = [x for x in b["v"][max(0, sig - 20):sig] if x]
+    vol_ratio = (b["v"][sig] / (sum(vol20) / len(vol20))) if vol20 and b["v"][sig] else None
+    rs = [x for x in rsi_series(b["c"])[-4:] if x is not None]
+    score = pts[best["name"]]
+    flags = []
+    if vol_ratio and vol_ratio >= 1.3:
+        score += 1
+        flags.append("Volumen \u00D7%.1f" % vol_ratio)
+    if rs and 30 <= rs[-1] <= 55 and rs[-1] > rs[0]:
+        score += 1
+        flags.append("RSI steigt")
+    if b["c"][sig] > (b["h"][sig] + b["l"][sig]) / 2:
+        score += 1
+        flags.append("Schluss über der Kerzenmitte")
+    lo = min(b["l"][x + (n - 20)] for x in best["bars"] if x + (n - 20) >= 0)
+    hi = b["h"][sig] if best["name"] != "inside_bar" else b["h"][sig - 1]      # an inside bar breaks out over its mother bar
+    entry = round(hi + 0.01, 2)
+    stop = round(lo - 0.1 * a, 2)
+    risk = entry - stop
+    if risk <= 0:
+        return None, warn
+    tgt2 = round(entry + 2 * risk, 2)
+    tgt_ema = round(e200, 2) if e200 > entry else None
+    qty = int(risk_usd // risk) if risk > 0 else 0
+    k = max(0, n - 20)
+    return {"patterns": found, "score": score, "flags": flags, "dist200": dist,
+            "plan": {"entry": entry, "stop": stop, "risk_per_share": round(risk, 2), "target_2r": tgt2,
+                     "target_ema200": tgt_ema, "rr_ema200": round((tgt_ema - entry) / risk, 1) if tgt_ema else None,
+                     "qty": qty, "risk_usd": risk_usd, "stop_pct": round(100 * risk / entry, 2)},
+            "candles": [[round(b["o"][x], 2), round(b["h"][x], 2), round(b["l"][x], 2), round(b["c"][x], 2)] for x in range(k, n)]}, warn
+
+
 # ---------------------------------------------------------------- the turnaround score
 
 def score_stock(b):
@@ -559,7 +670,8 @@ def score_stock(b):
         flags.append("tief unter 200er")
     n = 120
     e50 = ema_series(c, 50)[-1]
-    return {"dist50": price / e50 - 1, "close": round(price, 2), "date": b["dates"][-1], "dist200": dist, "ret5": r5, "ret20": pct_change(c, 20),
+    setup, warn = long_setup(b, e200[-1])
+    return {"setup": setup, "warnings": [w["label"] for w in warn], "dist50": price / e50 - 1, "close": round(price, 2), "date": b["dates"][-1], "dist200": dist, "ret5": r5, "ret20": pct_change(c, 20),
             "ret60": pct_change(c, 60), "bounce30": bounce, "dd120": dd, "rsi": round(rsi(c), 1), "score": score, "flags": flags,
             "spark": [round(x, 2) for x in c[-n:]], "spark200": [round(x, 2) for x in e200[-n:]]}
 
@@ -588,6 +700,15 @@ def sector_stocks(data, daily, etf, universe=40, top=15):
                  winner=rel5 > 0 and rel20 > 0 and accel > 0 and s["ret5"] > 0)
         rows.append(dict(s, ticker=x["ticker"], name=x["name"], weight=x["weight"]))
     winners = sorted((r for r in rows if r["winner"]), key=lambda r: -r["accel"])[:top]
+    longs = []
+    for r in rows:
+        if r.get("setup"):
+            e = {k: v for k, v in r.items() if k not in ("spark", "spark200", "flags")}
+            e["etf"] = etf
+            longs.append(e)
+    longs = sorted(longs, key=lambda r: (-r["setup"]["score"], abs(r["dist200"])))[:10]
+    for r in rows:
+        r.pop("setup", None)
     wsum = sum(r["weight"] for r in rows) or 1.0
     breadth = {"n": len(rows),
                "pct50": sum(1 for r in rows if r["dist50"] > 0) / len(rows) if rows else None,
@@ -598,7 +719,7 @@ def sector_stocks(data, daily, etf, universe=40, top=15):
     rows.sort(key=lambda r: (-r["score"], abs(r["dist200"]), -r["weight"]))   # same score: closer to the 200 first
     return {"etf": etf, "name": NAMES[etf], "holdings_asof": h["asof"], "holdings_total": len(h["holdings"]),
             "universe": universe, "scored": len(rows), "weight_covered": round(weight_seen, 1),
-            "stocks": rows[:top], "winners": winners, "breadth": breadth,
+            "stocks": rows[:top], "winners": winners, "longs": longs, "breadth": breadth,
             "etf_ret": {"ret5": e5, "ret20": e20, "ret60": e60}, "errors": errors,
             "note": "Eigene Punkte-Regel, kein Industriestandard. Sie ordnet, was man sich ansehen kann, "
                     "und sagt nicht, dass es steigt. Kein Finanzrat."}
