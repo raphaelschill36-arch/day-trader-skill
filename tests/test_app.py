@@ -279,6 +279,34 @@ class Sectors(unittest.TestCase):
         self.assertEqual(len(sectors.Daily(engine.Data(offline=tmp)).bars("SPY")["c"]), 79)
         shutil.rmtree(tmp)
 
+    def test_relative_strength_and_money_flow_by_hand(self):
+        b = {"dates": ["d%d" % i for i in range(5)], "c": [10.0, 11.0, 12.0, 11.0, 12.0],
+             "h": [11.0, 12.0, 12.0, 12.0, 12.0], "l": [9.0, 10.0, 10.0, 10.0, 10.0], "v": [100, 100, 100, 100, 100]}
+        # close at the top of the range -> +1, at the bottom -> -1, in the middle -> 0
+        self.assertAlmostEqual(sectors.cmf(b, 2, 3), (0.0 + 0.0 + 1.0) / 3, places=6)    # bar 0: close 10 of 9..11 = 0; bar 1: 0; bar 2: 1
+        self.assertIsNone(sectors.cmf({"h": [1.0], "l": [1.0], "c": [1.0], "v": [None]}, 0))
+        self.assertAlmostEqual(sectors.volume_ratio({"v": [1] * 45 + [2] * 5}, 5, 50), 2 / ((45 + 10) / 50.0))
+        rs = sectors.rs_state({"dates": ["d%d" % i for i in range(100)], "c": [100 + i for i in range(100)]},
+                              {"dates": ["d%d" % i for i in range(100)], "c": [100.0] * 100})
+        self.assertGreater(rs["chg5"], 0)
+        self.assertTrue(rs["at_high60"] and not rs["at_low60"])
+        self.assertGreater(rs["dist21"], 0)
+
+    def test_comeback_is_all_relative_to_the_index(self):
+        base = {"rel60": -0.05, "rs": {"rsi": 45.0, "rsi_low30": 28.0, "dist21": 0.01, "chg5": 0.02},
+                "flow": {"cmf_rel": 0.10, "cmf_rel10": 0.02, "vol_rel": 1.3}}
+        c = sectors.comeback(base)
+        self.assertEqual((c["score"], c["label"]), (6, "Wende"))
+        weak = dict(base, rel60=0.04)                                   # was not weak against the index
+        self.assertEqual(sectors.comeback(weak)["checks"][0]["ok"], False)
+        self.assertEqual(sectors.comeback(weak)["label"], "keine")      # a strong sector has nothing to come back from
+        no_flow = dict(base, flow={"cmf_rel": 0.02, "cmf_rel10": 0.0, "vol_rel": 1.0})
+        self.assertEqual(sectors.comeback(no_flow)["label"], "Kandidat")        # 4 of 6
+        flat = dict(base, rs={"rsi": 52.0, "rsi_low30": 50.0, "dist21": -0.01, "chg5": -0.01},
+                    flow={"cmf_rel": 0.0, "cmf_rel10": 0.0, "vol_rel": 1.0})
+        self.assertEqual(sectors.comeback(flat)["label"], "keine")
+        self.assertEqual(sectors.comeback({"rel60": -0.1, "rs": None, "flow": {}})["label"], "unklar")
+
     def test_tendency_and_overview(self):
         self.assertEqual(sectors.tendency(0.01, 0.02, -0.05), "Rotation rein")
         self.assertEqual(sectors.tendency(-0.01, -0.02, 0.05), "Rotation raus")

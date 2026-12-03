@@ -68,6 +68,50 @@ def rsi(values, n=14):
     return 100.0 if loss == 0 else 100.0 - 100.0 / (1 + gain / loss)
 
 
+def rsi_series(values, n=14):
+    """Wilder RSI for every bar (None before the first n changes)."""
+    out = [None] * len(values)
+    if len(values) <= n:
+        return out
+    gain = loss = 0.0
+    for i in range(1, n + 1):
+        d = values[i] - values[i - 1]
+        gain += max(d, 0)
+        loss += max(-d, 0)
+    gain, loss = gain / n, loss / n
+    out[n] = 100.0 if loss == 0 else 100.0 - 100.0 / (1 + gain / loss)
+    for i in range(n + 1, len(values)):
+        d = values[i] - values[i - 1]
+        gain = (gain * (n - 1) + max(d, 0)) / n
+        loss = (loss * (n - 1) + max(-d, 0)) / n
+        out[i] = 100.0 if loss == 0 else 100.0 - 100.0 / (1 + gain / loss)
+    return out
+
+
+def cmf(b, end, n=20):
+    """Chaikin Money Flow over n bars ending at index `end` (inclusive): where each close sits inside the
+    day's range, weighted by volume. Above 0 = buying pressure, below 0 = selling pressure.
+    Bars without a volume are left out. None when there is no volume at all."""
+    num = den = 0.0
+    for i in range(max(0, end - n + 1), end + 1):
+        v = b["v"][i]
+        if not v:
+            continue
+        h, l, c = b["h"][i], b["l"][i], b["c"][i]
+        mfm = 0.0 if h == l else ((c - l) - (h - c)) / (h - l)
+        num += mfm * v
+        den += v
+    return num / den if den else None
+
+
+def volume_ratio(b, short=5, long=50):
+    """Average volume of the last `short` days over the last `long` days (bars without volume left out)."""
+    v = [x for x in b["v"] if x]
+    if len(v) < long:
+        return None
+    return (sum(v[-short:]) / short) / (sum(v[-long:]) / long)
+
+
 def pct_change(values, n):
     return values[-1] / values[-1 - n] - 1 if len(values) > n and values[-1 - n] else None
 
@@ -156,19 +200,27 @@ class Daily(object):
         if stamps and closes and closes[-1] is None and isinstance(live, (int, float)) and isinstance(live_t, (int, float)):
             if datetime.datetime.utcfromtimestamp(stamps[-1]).date() == datetime.datetime.utcfromtimestamp(live_t).date():
                 closes[-1] = float(live)
-        dates, c = [], []
-        for ts, x in zip(stamps, closes):
+        q = res["indicators"]["quote"][0]
+        highs, lows, vols = q.get("high") or [], q.get("low") or [], q.get("volume") or []
+        dates, c, hi, lo, vo = [], [], [], [], []
+        for i, (ts, x) in enumerate(zip(stamps, closes)):
             if x is None:
                 continue
+            h = highs[i] if i < len(highs) and highs[i] is not None else x
+            l = lows[i] if i < len(lows) and lows[i] is not None else x
+            v = vols[i] if i < len(vols) else None
             d = datetime.datetime.utcfromtimestamp(ts).date().isoformat()
             if dates and dates[-1] == d:
-                c[-1] = x       # a live tick on the same day replaces the earlier value
+                c[-1], hi[-1], lo[-1], vo[-1] = x, h, l, v      # a live tick on the same day replaces the earlier value
             else:
                 dates.append(d)
                 c.append(float(x))
+                hi.append(float(h))
+                lo.append(float(l))
+                vo.append(v)
         if len(c) < 60:
             raise AppError("only %d daily bars for %s" % (len(c), sym))
-        return {"dates": dates, "c": c}
+        return {"dates": dates, "c": c, "h": hi, "l": lo, "v": vo}
 
 
 # ---------------------------------------------------------------- the sector overview
@@ -213,6 +265,33 @@ def vol14(c):
     return 100.0 * sum(abs(c[i] / c[i - 1] - 1) for i in range(len(c) - 14, len(c))) / 14.0
 
 
+def rs_state(sector, bench):
+    """The relative strength line (sector close / S&P 500 close, matched by date) and what it is doing.
+    All of these are about the sector against the index, not about the sector alone."""
+    pos = {d: i for i, d in enumerate(bench["dates"])}
+    idx = [(i, pos[d]) for i, d in enumerate(sector["dates"]) if d in pos]
+    rs = [sector["c"][i] / bench["c"][j] for i, j in idx]
+    if len(rs) < 80:
+        return None
+    r = rsi_series(rs)[-30:]
+    r = [x for x in r if x is not None]
+    e21, e50 = ema_series(rs, 21)[-1], ema_series(rs, 50)[-1]
+    return {"rsi": r[-1], "rsi_low30": min(r), "dist21": rs[-1] / e21 - 1, "dist50": rs[-1] / e50 - 1,
+            "chg5": rs[-1] / rs[-6] - 1, "chg20": rs[-1] / rs[-21] - 1,
+            "at_high60": rs[-1] >= max(rs[-60:]) * 0.999, "at_low60": rs[-1] <= min(rs[-60:]) * 1.001}
+
+
+def flow_state(b):
+    """RSI recovery and money flow facts for the comeback check."""
+    c = b["c"]
+    rs = [x for x in rsi_series(c)[-30:] if x is not None]
+    end = len(c) - 1
+    e21 = ema_series(c, 21)[-1]
+    return {"rsi": rs[-1] if rs else None, "rsi_low30": min(rs) if rs else None,
+            "cmf": cmf(b, end), "cmf10": cmf(b, end - 10), "vol_ratio": volume_ratio(b),
+            "dist21": c[-1] / e21 - 1 if e21 else None}
+
+
 def chart_state(b):
     c = b["c"]
     e200, e50 = ema_series(c, 200)[-1], ema_series(c, 50)[-1]
@@ -222,6 +301,8 @@ def chart_state(b):
         "vol14": vol14(c), "ret120": pct_change(c, 120), "retytd": ytd_return(b), "ret250": pct_change(c, 250),
         "ema9": ema_series(c, 9)[-1], "dist200": c[-1] / e200 - 1 if e200 else None, "dist50": c[-1] / e50 - 1 if e50 else None,
         "rsi": round(rsi(c), 1) if rsi(c) is not None else None,
+        "ret10": pct_change(c, 10),
+        "flow": flow_state(b),
     }
 
 
@@ -253,6 +334,33 @@ def tendency(rel1w, rel1m, rel3m):
     if rel3m < 0 and rel1m < 0:
         return "Schwach"
     return "Gemischt"
+
+
+def comeback(st):
+    """Was weak against the S&P 500, is turning against it, and the money follows: six plain checks on one
+    sector ETF (st = overview row). Everything is measured against SPY: the relative strength line
+    (sector / S&P 500), its RSI, the money flow and the volume rise compared with the index.
+    Only a sector that was weak (check 1) can qualify: 'Wende' needs 5 of 6, 'Kandidat' 4, 'Beobachten' 3 with the relative line already rising (check 2).
+    Early-phase rule: it looks for sectors that are only starting to recover, unlike etf_signal, which
+    wants a trend that is already running."""
+    rs, f = st.get("rs"), st.get("flow") or {}
+    if rs is None or f.get("cmf_rel") is None or st.get("rel60") is None:
+        return {"score": 0, "label": "unklar", "checks": []}
+    rec = rs["rsi_low30"] < 40 and rs["rsi"] - rs["rsi_low30"] >= 8 and rs["rsi"] < 60
+    checks = [
+        ("War schwach: 3 Monate hinter dem S&P 500", st["rel60"] < 0),
+        ("Relative Stärke steigt: die Linie Sektor / S&P 500 ist in 5 Tagen gestiegen", rs["chg5"] > 0),
+        ("Relativer RSI kommt von unten zurück: Tief unter 40 in 30 Tagen, jetzt mindestens 8 Punkte darüber und unter 60", rec),
+        ("Geld fließt relativ zu: der Money-Flow-Abstand zum S&P 500 ist in 10 Tagen um mindestens 0,05 gestiegen",
+         f["cmf_rel10"] is not None and f["cmf_rel"] - f["cmf_rel10"] >= 0.05),
+        ("Volumen zieht relativ an: der Volumenanstieg (5 gegen 50 Tage) liegt mindestens 10 % über dem des S&P 500",
+         f["vol_rel"] is not None and f["vol_rel"] >= 1.1),
+        ("Bestätigung: die Linie Sektor / S&P 500 liegt über ihrem 21-Tage-Mittel", rs["dist21"] > 0),
+    ]
+    n = sum(1 for _, ok in checks if ok)
+    weak = checks[0][1]            # only a sector that was weak can turn; a strong one is a trend, not a comeback
+    label = ("Wende" if n >= 5 else "Kandidat" if n == 4 else "Beobachten" if checks[1][1] and n >= 3 else "keine") if weak else "keine"
+    return {"score": n, "label": label, "checks": [{"check": t, "ok": ok} for t, ok in checks]}
 
 
 DELTA_MIN, PACE_MIN, STOP_ATR = 1.5, 0.2, 2.0
@@ -305,6 +413,7 @@ def trade_plan(price, vol14_pct, risk_usd, ema9=None):
 def overview(daily, risk_usd=50.0):
     bench = daily.bars(BENCH)
     spy0 = chart_state(bench)
+    spy_flow = spy0["flow"]
     rows, errors = [], []
     for etf, name in SECTORS:
         try:
@@ -314,7 +423,7 @@ def overview(daily, risk_usd=50.0):
             continue
         st = chart_state(b)
         tail = rrg(b, bench)
-        for k, sk in (("rel5", "ret5"), ("rel20", "ret20"), ("rel60", "ret60")):
+        for k, sk in (("rel5", "ret5"), ("rel10", "ret10"), ("rel20", "ret20"), ("rel60", "ret60"), ("rel120", "ret120")):
             st[k] = st[sk] - spy0[sk] if st[sk] is not None and spy0[sk] is not None else None
         st["tendency"] = tendency(st["rel5"], st["rel20"], st["rel60"])
         st["pace5"], st["pace20"], st["pace60"] = (pace(st[k], d) for k, d in (("rel5", 5), ("rel20", 20), ("rel60", 60)))
@@ -324,7 +433,13 @@ def overview(daily, risk_usd=50.0):
         st.update(etf=etf, name=name, near200=st["dist200"] is not None and abs(st["dist200"]) <= 0.03,
                   rrg=tail and {"tail": tail, "ratio": tail[-1][0], "mom": tail[-1][1],
                                 "quadrant": quadrant(*tail[-1][:2])})
+        st["rs"] = rs_state(b, bench)
+        f = st["flow"]
+        f["cmf_rel"] = None if f["cmf"] is None or spy_flow["cmf"] is None else f["cmf"] - spy_flow["cmf"]
+        f["cmf_rel10"] = None if f["cmf10"] is None or spy_flow["cmf10"] is None else f["cmf10"] - spy_flow["cmf10"]
+        f["vol_rel"] = None if not f["vol_ratio"] or not spy_flow["vol_ratio"] else f["vol_ratio"] / spy_flow["vol_ratio"]
         st["signal"] = etf_signal(st, risk_usd)
+        st["comeback"] = comeback(st)
         rows.append(st)
     spy = chart_state(bench)
     return {"asof": bench["dates"][-1], "fetched": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"), "benchmark": dict(spy, etf=BENCH), "sectors": rows, "errors": errors,
@@ -443,7 +558,8 @@ def score_stock(b):
         score -= 2
         flags.append("tief unter 200er")
     n = 120
-    return {"close": round(price, 2), "date": b["dates"][-1], "dist200": dist, "ret5": r5, "ret20": pct_change(c, 20),
+    e50 = ema_series(c, 50)[-1]
+    return {"dist50": price / e50 - 1, "close": round(price, 2), "date": b["dates"][-1], "dist200": dist, "ret5": r5, "ret20": pct_change(c, 20),
             "ret60": pct_change(c, 60), "bounce30": bounce, "dd120": dd, "rsi": round(rsi(c), 1), "score": score, "flags": flags,
             "spark": [round(x, 2) for x in c[-n:]], "spark200": [round(x, 2) for x in e200[-n:]]}
 
@@ -472,10 +588,17 @@ def sector_stocks(data, daily, etf, universe=40, top=15):
                  winner=rel5 > 0 and rel20 > 0 and accel > 0 and s["ret5"] > 0)
         rows.append(dict(s, ticker=x["ticker"], name=x["name"], weight=x["weight"]))
     winners = sorted((r for r in rows if r["winner"]), key=lambda r: -r["accel"])[:top]
+    wsum = sum(r["weight"] for r in rows) or 1.0
+    breadth = {"n": len(rows),
+               "pct50": sum(1 for r in rows if r["dist50"] > 0) / len(rows) if rows else None,
+               "pct200": sum(1 for r in rows if r["dist200"] > 0) / len(rows) if rows else None,
+               "w50": sum(r["weight"] for r in rows if r["dist50"] > 0) / wsum,
+               "w200": sum(r["weight"] for r in rows if r["dist200"] > 0) / wsum,
+               "beat_etf5": sum(1 for r in rows if r["rel5"] > 0) / len(rows) if rows else None}
     rows.sort(key=lambda r: (-r["score"], abs(r["dist200"]), -r["weight"]))   # same score: closer to the 200 first
     return {"etf": etf, "name": NAMES[etf], "holdings_asof": h["asof"], "holdings_total": len(h["holdings"]),
             "universe": universe, "scored": len(rows), "weight_covered": round(weight_seen, 1),
-            "stocks": rows[:top], "winners": winners,
+            "stocks": rows[:top], "winners": winners, "breadth": breadth,
             "etf_ret": {"ret5": e5, "ret20": e20, "ret60": e60}, "errors": errors,
             "note": "Eigene Punkte-Regel, kein Industriestandard. Sie ordnet, was man sich ansehen kann, "
                     "und sagt nicht, dass es steigt. Kein Finanzrat."}

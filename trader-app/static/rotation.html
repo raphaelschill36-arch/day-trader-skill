@@ -21,6 +21,20 @@
     <p class="sub" id="subline"></p>
   </section>
 
+  <section class="card radar" aria-labelledby="radar-title">
+    <div class="card-head">
+      <h2 id="radar-title">Wende-Radar</h2>
+      <p class="hint">Wer war schwach und kommt jetzt von unten zurück, und folgt das Geld? Links der frühere Platz, rechts der Platz jetzt, jeweils in Prozentpunkten gegen den S&amp;P 500 (SPY). Je dicker der grüne Pfeil, desto mehr Plätze macht ein Sektor gut.</p>
+    </div>
+    <div class="radar-ctl">
+      <div class="ctl-pair"><span class="ctl-l">Früher</span><div class="seg" id="seg-past" role="radiogroup" aria-label="Früherer Zeitraum"></div></div>
+      <div class="ctl-pair"><span class="ctl-l">Jetzt</span><div class="seg" id="seg-now" role="radiogroup" aria-label="Aktueller Zeitraum"></div></div>
+    </div>
+    <svg id="radar" role="group" aria-label="Wende-Radar der elf Sektoren"></svg>
+    <p class="readout" id="radar-readout">Tippe auf eine Zeile für die Details.</p>
+    <p class="hint">RSI: Der Punkt ist der heutige Wert, der hohle Kreis das Tief der letzten 30 Tage; ein Strich nach rechts heißt, der RSI kommt von unten zurück. Geldfluss: Chaikin Money Flow über 20 Tage aus Kurs und Volumen, rechts von der Mitte heißt Kaufdruck; der hohle Kreis zeigt den Wert vor 10 Tagen. ETF-Volumen ist nur ein Näherungswert für Geldzuflüsse, keine echte Fondsstatistik.</p>
+  </section>
+
   <section class="pick" aria-labelledby="pick-title">
     <div class="sect-head" style="margin-top:6px">
       <h2 id="pick-title">Heute zur Auswahl</h2>
@@ -44,6 +58,7 @@
       <div class="card-head">
         <h2 id="rank-title">Rangliste</h2>
         <p class="hint" id="rank-sub"></p>
+        <div class="seg" role="radiogroup" aria-label="Zeitraum der Rangliste" id="periods" style="margin-top:10px"></div>
       </div>
       <ol id="rank" class="rank" aria-labelledby="rank-title"></ol>
     </div>
@@ -85,7 +100,6 @@
     <output id="week-label" for="weeks"></output>
   </div>
   <div class="seg" role="radiogroup" aria-label="Abspielgeschwindigkeit" id="speed"></div>
-  <div class="seg" role="radiogroup" aria-label="Zeitraum der Rangliste" id="periods"></div>
 </nav>
 
 <div class="scrim" id="scrim" hidden></div>

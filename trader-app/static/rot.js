@@ -15,10 +15,10 @@ const reduce = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const api = async (p) => { const r = await fetch(p), j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j; };
 
 const Q = {Leading: ["lead", "Führend"], Improving: ["impr", "Verbessernd"], Weakening: ["weak", "Nachlassend"], Lagging: ["lag", "Zurückliegend"]};
-const PERIODS = [["ret5", "1 W"], ["ret20", "1 M"], ["ret60", "3 M"], ["ret120", "6 M"], ["retytd", "YTD"]];
+const PERIODS = [["ret5", "1W"], ["ret20", "1M"], ["ret60", "3M"], ["ret120", "6M"], ["retytd", "YTD"]];
 const PNAME = {ret5: "1 Woche", ret20: "1 Monat", ret60: "3 Monate", ret120: "6 Monate", retytd: "seit Jahresanfang"};
 const SPEEDS = [["Langsam", 0.4], ["Normal", 1], ["Schnell", 4]];   // weeks per second
-const S = {speed: 0.4, cache: {}, data: null, t: 0, N: 0, period: "ret60", sel: null, hover: null, raf: 0, playing: false, bub: {}, last: null};
+const S = {past: "rel60", now: "rel5", breadth: {}, speed: 0.4, cache: {}, data: null, t: 0, N: 0, period: "ret60", sel: null, hover: null, raf: 0, playing: false, bub: {}, last: null};
 
 // ---------------------------------------------------------------- map
 const M = {l: 52, r: 16, t: 18, b: 38};
@@ -225,7 +225,7 @@ function stockRows(list, mode) {
     + (mode === "t" ? " · " + esc(s.flags.join(", ") || "keine Signale") : " · zum 200er " + pct(s.dist200)) + "</small></div>" + spark(s.spark, s.spark200, i)
     + '<div class="v ' + ((mode === "w" ? s.rel5 : s.dist200) >= 0 ? "up" : "dn") + '">' + (mode === "w" ? pct(s.ret5) + "<small>gegen ETF " + pct(s.rel5) + "</small>" : s.score + " Pkt.<small>zum 200er " + pct(s.dist200) + "</small>") + "</div></div>").join("");
 }
-const sectorData = async etf => S.cache[etf] || (S.cache[etf] = await api("/api/sector?etf=" + etf + "&universe=40&top=15"));
+const sectorData = etf => S.cache[etf] || (S.cache[etf] = api("/api/sector?etf=" + etf + "&universe=40&top=15").catch(e => { delete S.cache[etf]; throw e; }));
 async function buildPick() {
   const box = $("#pick-list"); box.innerHTML = "";
   const hit = S.data.sectors.filter(s => s.signal.signal !== "keins").sort((a, b) => (a.signal.signal === "stark" ? 0 : 1) - (b.signal.signal === "stark" ? 0 : 1) || b.accel - a.accel);
@@ -254,7 +254,8 @@ async function openSheet(etf) {
   S.bub[etf].g.parentNode.appendChild(S.bub[etf].g);
   const g = s.signal, p = g.plan, q = Q[s.rrg.quadrant];
   body.innerHTML = '<h2 id="sheet-title">' + esc(s.name) + " " + s.etf + '</h2><p class="meta">' + px(s.close) + " $ · " + pct(s.ret1d) + " heute · " + pct(s.dist200) + " zum 200er EMA · RSI " + nf(s.rsi, 0) + '</p><div class="chips" style="margin:-6px 0 16px">' + chips(s) + '<span class="chip sig">' + esc(s.tendency) + '</span><span class="chip sig">' + esc(s.momentum) + "</span></div>"
-    + "<h3 style=\"margin:0 0 8px;font:600 16px var(--serif)\">Prüfpunkte</h3><ul class=\"checks\">" + g.checks.map(c => '<li class="' + (c.ok ? "yes" : "no") + '"><span class="mk" aria-hidden="true">' + (c.ok ? "✓" : "✕") + "</span><span><span class=\"sr\">" + (c.ok ? "erfüllt: " : "nicht erfüllt: ") + "</span>" + esc(c.check) + "</span></li>").join("") + "</ul>"
+    + "<h3 style=\"margin:0 0 8px;font:600 16px var(--serif)\">Wende-Prüfpunkte, alles gegen den S&P 500: " + esc(s.comeback.label) + " (" + s.comeback.score + " von 6)</h3><ul class=\"checks\">" + s.comeback.checks.map(c => '<li class="' + (c.ok ? "yes" : "no") + '"><span class="mk" aria-hidden="true">' + (c.ok ? "\u2713" : "\u2715") + "</span><span><span class=\"sr\">" + (c.ok ? "erfüllt: " : "nicht erfüllt: ") + "</span>" + esc(c.check) + "</span></li>").join("") + "</ul>"
+    + "<h3 style=\"margin:0 0 8px;font:600 16px var(--serif)\">Kaufbereit-Prüfpunkte (Trendregel)</h3><ul class=\"checks\">" + g.checks.map(c => '<li class="' + (c.ok ? "yes" : "no") + '"><span class="mk" aria-hidden="true">' + (c.ok ? "✓" : "✕") + "</span><span><span class=\"sr\">" + (c.ok ? "erfüllt: " : "nicht erfüllt: ") + "</span>" + esc(c.check) + "</span></li>").join("") + "</ul>"
     + '<div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:6px">' + ladder(p) + '<div style="flex:1;min-width:200px;font-size:14px"><p style="margin:0 0 6px"><b>Einstieg:</b> ' + p.tranche1 + " Stück jetzt" + (p.tranche2 ? ", " + p.tranche2 + (p.tranche2_limit ? " als Limit auf " + px(p.tranche2_limit) + " (9er EMA, 5 Tage gültig)" : " ebenfalls jetzt") : "") + '.</p><p style="margin:0 0 6px"><b>Stop:</b> ' + px(p.stop) + " (" + nf(-p.stop_pct, 1, true) + " %). Höchster Verlust " + usd(p.risk_usd) + ".</p><p style=\"margin:0\"><b>Ausstieg:</b> bei +1R Stop auf Einstand, bei +2R die Hälfte verkaufen, Rest mit Nachziehstop " + px(p.trail_distance) + " unter dem höchsten Schluss. Raus bei negativem Tempo gegen SPY oder nach " + p.time_stop_days + " Tagen ohne +1R.</p></div></div>"
     + '<h3 style="margin:18px 0 0;font:600 16px var(--serif)">Einzelwerte im ETF</h3><div class="subseg" role="radiogroup" aria-label="Ansicht"><button type="button" role="radio" aria-checked="true" data-m="w">Frische Gewinner</button><button type="button" role="radio" aria-checked="false" data-m="t">Turnaround</button></div><div id="stocks" aria-live="polite"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div><p class="note" id="stocks-note"></p>';
   $("#scrim").hidden = false; sh.hidden = false; inertMain(true);
@@ -266,7 +267,7 @@ async function openSheet(etf) {
     const draw = m => { $("#stocks").innerHTML = stockRows(m === "w" ? r.winners : r.stocks, m); body.querySelectorAll(".subseg button").forEach(b => b.setAttribute("aria-checked", String(b.dataset.m === m))); };
     body.querySelectorAll(".subseg button").forEach(b => b.onclick = () => draw(b.dataset.m));
     draw(r.winners.length ? "w" : "t");
-    $("#stocks-note").textContent = "Aus den " + r.scored + " größten Werten (" + nf(r.weight_covered, 0) + " % des Fonds, Holdings vom " + r.holdings_asof + "). ETF: 1 Woche " + pct(r.etf_ret.ret5) + ", 1 Monat " + pct(r.etf_ret.ret20) + ". Gewinner: schlägt den ETF auf 1 Woche und 1 Monat bei wachsendem Tempo. Turnaround: eigene Punkteregel um den 200er EMA. Keine Prognose.";
+    $("#stocks-note").textContent = "Breite: " + Math.round(r.breadth.pct50 * 100) + " % der " + r.breadth.n + " größten Werte über dem 50er, " + Math.round(r.breadth.pct200 * 100) + " % über dem 200er EMA. Aus den " + r.scored + " größten Werten (" + nf(r.weight_covered, 0) + " % des Fonds, Holdings vom " + r.holdings_asof + "). ETF: 1 Woche " + pct(r.etf_ret.ret5) + ", 1 Monat " + pct(r.etf_ret.ret20) + ". Gewinner: schlägt den ETF auf 1 Woche und 1 Monat bei wachsendem Tempo. Turnaround: eigene Punkteregel um den 200er EMA. Keine Prognose.";
   } catch (e) { if (S.sel === etf) $("#stocks").innerHTML = '<div class="err">' + esc(e.message) + "</div>"; }
 }
 
@@ -284,14 +285,129 @@ async function runProof(min) {
   } catch (e) { out.innerHTML = '<div class="err">' + esc(e.message) + "</div>"; }
 }
 
+// ---------------------------------------------------------------- wende radar
+const WIN_PAST = [["rel20", "1 Monat"], ["rel60", "3 Monate"], ["rel120", "6 Monate"]];
+const WIN_NOW = [["rel5", "1 Woche"], ["rel10", "2 Wochen"], ["rel20", "1 Monat"]];
+const LABEL_SEQ = {Wende: 0, Kandidat: 1, Beobachten: 2, keine: 3, unklar: 4};
+const fnum = (v, d = 2) => v == null ? "-" : nf(v, d, true);
+function seg(box, items, cur, pick) {
+  box.innerHTML = "";
+  items.forEach(([k, l]) => {
+    const b = document.createElement("button"); b.type = "button"; b.setAttribute("role", "radio"); b.textContent = l; b.dataset.k = k;
+    b.setAttribute("aria-checked", String(k === cur())); b.tabIndex = k === cur() ? 0 : -1;
+    b.addEventListener("click", () => { pick(k); box.querySelectorAll("button").forEach(x => { x.setAttribute("aria-checked", String(x.dataset.k === k)); x.tabIndex = x.dataset.k === k ? 0 : -1; }); });
+    box.appendChild(b);
+  });
+}
+const ranksBy = key => { const o = S.data.sectors.slice().sort((a, b) => (b[key] || 0) - (a[key] || 0)), m = {}; o.forEach((s, i) => m[s.etf] = i); return m; };
+let radarTimer = 0;
+function drawRadarSoon() { clearTimeout(radarTimer); radarTimer = setTimeout(drawRadar, 150); }
+function drawRadar() {
+  const el = $("#radar"); if (!el || !S.data) return;
+  el.innerHTML = "";
+  const ss = S.data.sectors, N = ss.length, RH = 46;
+  const Wr = Math.max(300, Math.round(el.parentNode.clientWidth - 40)), full = Wr >= 900, H0 = full ? 58 : 46, Hr = H0 + N * RH + 8;
+  el.setAttribute("viewBox", "0 0 " + Wr + " " + Hr);
+  const L = full ? 150 : 92, slope = full ? Math.min(240, Math.round(Wr * .2)) : Math.max(60, Wr - L - 20 - 130);
+  const xs = L + 10, xe = xs + slope, xN = xe + 10, xR = xN + 150, rsiW = 130, xF = xR + rsiW + 24, fW = 110, xB = xF + fW + 24, bW = 110, xV = xB + bW + 22;
+  const rp = ranksBy(S.past), rn = ranksBy(S.now), yP = s => H0 + rp[s.etf] * RH + RH / 2, yN = s => H0 + rn[s.etf] * RH + RH / 2;
+  const pastName = WIN_PAST.find(w => w[0] === S.past)[1], nowName = WIN_NOW.find(w => w[0] === S.now)[1];
+  const T = (x, y, txt, cls, anchor) => { const t = svg("text", {x, y, class: cls || "", "text-anchor": anchor || "start"}, el); t.textContent = txt; return t; };
+  T(L, 18, "FRÜHER", "rd-h", "end"); T(L, 34, full ? pastName + " vs. SPY" : pastName, "sm", "end");
+  T(xN, 18, "JETZT", "rd-h"); T(xN, 34, full ? nowName + " vs. SPY" : nowName, "sm");
+  if (full) {
+    T(xR, 18, "RSI VS. SPY", "rd-h"); T(xR, 34, "Tief → heute", "sm");
+    T(xF, 18, "GELDFLUSS", "rd-h"); T(xF, 34, "CMF · Volumen", "sm");
+    T(xB, 18, "BREITE", "rd-h"); T(xB, 34, "50er / 200er EMA", "sm");
+    T(xV, 18, "URTEIL", "rd-h");
+  }
+  const order = ss.slice().sort((a, b) => ((LABEL_SEQ[b.comeback.label] < 3) - (LABEL_SEQ[a.comeback.label] < 3)) || ((rp[a.etf] - rn[a.etf]) - (rp[b.etf] - rn[b.etf])));   // highlighted ones are drawn last, on top
+  order.forEach(s => {
+    const yp = yP(s), yn = yN(s), climb = rp[s.etf] - rn[s.etf], hl = LABEL_SEQ[s.comeback.label] < 3, up = climb >= 3, down = climb <= -3;
+    const w = up ? Math.min(18, 3 + 1.5 * climb) : down ? Math.min(6, 2 + .6 * -climb) : 2, col = up ? "var(--lead)" : down ? "var(--lag)" : "var(--muted)";
+    const g = svg("g", {class: "rd", tabindex: 0, role: "button", "data-etf": s.etf}, el);
+    const bits = s.etf + " " + s.name + ", früher Platz " + (rp[s.etf] + 1) + ", jetzt Platz " + (rn[s.etf] + 1) + ", " + (climb > 0 ? climb + " Plätze gutgemacht" : climb < 0 ? -climb + " Plätze verloren" : "Platz gehalten") + ", Urteil " + s.comeback.label + ", " + s.comeback.score + " von 6 Wende-Prüfpunkten";
+    g.setAttribute("aria-label", bits);
+    svg("rect", {class: "hit", x: 0, y: yn - RH / 2, width: Wr, height: RH, rx: 10}, g);
+    svg("rect", {class: "hit", x: 0, y: yp - RH / 2, width: L + 6, height: RH, rx: 10}, g);
+    const d = "M" + xs + " " + yp + " C" + (xs + slope * .5) + " " + yp + ", " + (xe - 12 - slope * .5) + " " + yn + ", " + (xe - 12) + " " + yn;
+    const lineG = svg("g", {class: hl ? "hl" : "", opacity: hl ? 1 : up ? .55 : .35}, g);
+    svg("path", {d, fill: "none", stroke: col, "stroke-width": w, "stroke-linecap": "round"}, lineG);
+    const hw = Math.max(5, w * .75);
+    svg("polygon", {points: (xe - 15) + "," + (yn - hw) + " " + xe + "," + yn + " " + (xe - 15) + "," + (yn + hw), fill: col}, lineG);
+    if (up) svg("path", {d, class: "flow"}, lineG);
+    const lt = T(L, yp + 4, "", "lbl", "end"); lt.innerHTML = "<tspan class=\"b\" style=\"font-weight:700;fill:var(--text)\">" + s.etf + "</tspan> " + fnum(s[S.past] * 100, 1);
+    const nt = T(xN, yn + 4, "", "lbl"); nt.innerHTML = "<tspan style=\"font-weight:700;fill:var(--text)\">" + s.etf + "</tspan> " + fnum(s[S.now] * 100, 1) + (climb !== 0 ? "  " + (climb > 0 ? "▲" : "▼") + Math.abs(climb) : "");
+    if (!full) { T(xN, yn + 18, s.comeback.label === "keine" ? "" : s.comeback.label + " " + s.comeback.score + "/6", "sm"); }
+    if (full) {
+      const rs = s.rs, f = s.flow, cy = yn + 8, rx = v => xR + rsiW * Math.max(0, Math.min(100, v)) / 100;
+      T(xR, yn - 5, rs ? Math.round(rs.rsi) + "  (Tief " + Math.round(rs.rsi_low30) + ")" : "-", "sm");
+      svg("rect", {x: xR, y: cy - 3, width: rsiW, height: 6, rx: 3, fill: "var(--surface2)"}, g);
+      svg("rect", {x: xR, y: cy - 3, width: rsiW * .3, height: 6, rx: 3, fill: "var(--impr)", opacity: .3}, g);
+      svg("rect", {x: rx(70), y: cy - 3, width: rsiW * .3, height: 6, rx: 3, fill: "var(--weak)", opacity: .3}, g);
+      if (rs) {
+        const rec = rs.rsi - rs.rsi_low30 >= 8;
+        svg("line", {x1: rx(rs.rsi_low30), x2: rx(rs.rsi), y1: cy, y2: cy, stroke: rec ? "var(--lead)" : "var(--muted)", "stroke-width": 2.4}, g);
+        svg("circle", {cx: rx(rs.rsi_low30), cy, r: 3.6, fill: "var(--surface)", stroke: "var(--muted)", "stroke-width": 1.6}, g);
+        svg("circle", {cx: rx(rs.rsi), cy, r: 5, fill: rec ? "var(--lead)" : "var(--text)"}, g);
+      }
+      const cx = v => xF + fW * (Math.max(-.3, Math.min(.3, v)) + .3) / .6, z = cx(0);
+      T(xF, yn - 5, f && f.cmf_rel != null ? fnum(f.cmf_rel) + "  ·  Vol ×" + nf(f.vol_rel, 2) : "-", "sm");
+      svg("rect", {x: xF, y: cy - 3, width: fW, height: 6, rx: 3, fill: "var(--surface2)"}, g);
+      svg("line", {x1: z, x2: z, y1: cy - 7, y2: cy + 7, stroke: "var(--muted)", "stroke-width": 1}, g);
+      if (f && f.cmf_rel != null) {
+        const v = f.cmf_rel, x1 = cx(v);
+        svg("rect", {x: Math.min(z, x1), y: cy - 4, width: Math.max(2, Math.abs(x1 - z)), height: 8, rx: 3, fill: v >= 0 ? "var(--lead)" : "var(--lag)"}, g);
+        if (f.cmf_rel10 != null) { svg("line", {x1: cx(f.cmf_rel10), x2: x1, y1: cy, y2: cy, stroke: "var(--text)", "stroke-width": 1, "stroke-dasharray": "2 2"}, g); svg("circle", {cx: cx(f.cmf_rel10), cy, r: 3.2, fill: "var(--surface)", stroke: "var(--text)", "stroke-width": 1.4}, g); }
+      }
+      const br = S.breadth[s.etf];
+      T(xB, yn - 5, br ? Math.round(br.pct50 * 100) + " %  /  " + Math.round(br.pct200 * 100) + " %" : "lädt ...", "sm");
+      svg("rect", {x: xB, y: cy - 3, width: bW, height: 6, rx: 3, fill: "var(--surface2)"}, g);
+      if (br) { svg("rect", {x: xB, y: cy - 3, width: bW * br.pct50, height: 6, rx: 3, fill: br.pct50 >= .5 ? "var(--lead)" : "var(--lag)"}, g); svg("line", {x1: xB + bW / 2, x2: xB + bW / 2, y1: cy - 7, y2: cy + 7, stroke: "var(--muted)", "stroke-width": 1}, g); }
+      const cb = s.comeback, bw = 86, lab = cb.label === "keine" ? "–" : cb.label;
+      if (cb.label === "Wende") svg("rect", {x: xV, y: yn - 12, width: bw, height: 24, rx: 12, fill: "var(--lead)"}, g);
+      else if (cb.label !== "keine") svg("rect", {x: xV + 1, y: yn - 11, width: bw - 2, height: 22, rx: 11, fill: "none", stroke: cb.label === "Kandidat" ? "var(--lead)" : "var(--weak)", "stroke-width": 1.6}, g);
+      const bt = T(xV + bw / 2, yn + 4, lab, "badge-t", "middle"); bt.setAttribute("fill", cb.label === "Wende" ? "var(--on-q)" : "var(--text)");
+      T(xV + bw + 8, yn + 4, cb.score + "/6", "sm");
+    }
+    const show = () => { el.querySelectorAll(".rd").forEach(x => x.classList.toggle("dim", x !== g)); radarInfo(s, rp, rn); };
+    const hide = () => { el.querySelectorAll(".rd").forEach(x => x.classList.remove("dim")); $("#radar-readout").textContent = "Tippe auf eine Zeile für die Details."; };
+    g.addEventListener("pointerenter", show); g.addEventListener("pointerleave", hide); g.addEventListener("focus", show); g.addEventListener("blur", hide);
+    g.addEventListener("click", () => openSheet(s.etf));
+    g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openSheet(s.etf); } });
+  });
+}
+function radarInfo(s, rp, rn) {
+  const rs = s.rs, f = s.flow, br = S.breadth[s.etf], cb = s.comeback, climb = rp[s.etf] - rn[s.etf];
+  $("#radar-readout").innerHTML = "<b>" + s.etf + " " + esc(s.name) + "</b>: früher Platz " + (rp[s.etf] + 1) + " (" + pct(s[S.past]) + "), jetzt Platz " + (rn[s.etf] + 1) + " (" + pct(s[S.now]) + ") gegen den S&P 500"
+    + (climb ? ", " + Math.abs(climb) + (climb > 0 ? " Plätze gutgemacht" : " Plätze verloren") : "")
+    + (rs ? ". Relativer RSI: Tief " + Math.round(rs.rsi_low30) + ", heute " + Math.round(rs.rsi) : "")
+    + (f && f.cmf_rel != null ? ". Geldfluss gegen S&P " + fnum(f.cmf_rel) + " (vor 10 Tagen " + fnum(f.cmf_rel10) + "), Volumenanstieg " + nf(f.vol_rel, 2) + "× des S&P-Anstiegs" : "")
+    + (br ? ". Breite: " + Math.round(br.pct50 * 100) + " % der " + br.n + " größten Werte über dem 50er, " + Math.round(br.pct200 * 100) + " % über dem 200er EMA" : "")
+    + ". Wende-Urteil: " + cb.label + " (" + cb.score + " von 6).";
+}
+async function loadBreadth() {
+  const first = S.data.sectors.slice().sort((a, b) => LABEL_SEQ[a.comeback.label] - LABEL_SEQ[b.comeback.label] || b.comeback.score - a.comeback.score);
+  for (const s of first) {
+    try { const r = await sectorData(s.etf); S.breadth[s.etf] = r.breadth; } catch (e) { S.breadth[s.etf] = null; }
+    drawRadarSoon();
+  }
+}
+
 // ---------------------------------------------------------------- start
 function headline() {
-  const ss = S.data.sectors, top = ss.slice().sort((a, b) => b.rel20 - a.rel20)[0], bot = ss.slice().sort((a, b) => a.rel20 - b.rel20)[0];
-  const ready = ss.filter(s => s.signal.signal !== "keins").map(s => s.etf);
-  $("#headline").textContent = top.name + " führt: " + pp(top.rel20 * 100) + " gegen SPY auf einem Monat";
-  $("#subline").textContent = (ready.length ? "Kaufbereit nach Regel: " + ready.join(", ") + ". " : "Zurzeit erfüllt kein Sektor alle Prüfpunkte. ") + "Am schwächsten: " + bot.name + " (" + pp(bot.rel20 * 100) + " auf einem Monat, " + Q[bot.rrg.quadrant][1].toLowerCase() + ").";
+  const ss = S.data.sectors, ready = ss.filter(s => s.signal.signal !== "keins").map(s => s.etf);
+  const cands = ss.filter(s => LABEL_SEQ[s.comeback.label] < 3).sort((a, b) => LABEL_SEQ[a.comeback.label] - LABEL_SEQ[b.comeback.label] || b.comeback.score - a.comeback.score || a.rel60 - b.rel60);
+  if (cands.length) {
+    const best = cands[0], miss = best.comeback.checks.filter(c => !c.ok).map(c => c.check.split(":")[0]);
+    $("#headline").textContent = best.comeback.label === "Wende" ? best.name + " kommt von unten zurück, und das Geld folgt" : best.name + " dreht von unten, aber noch nicht alles passt";
+    $("#subline").textContent = best.etf + " erfüllt " + best.comeback.score + " von 6 Wende-Prüfpunkten" + (miss.length ? ", es fehlt: " + miss.join(", ") : "") + ". " + (cands.length > 1 ? "Außerdem im Blick: " + cands.slice(1).map(s => s.etf).join(", ") + ". " : "") + (ready.length ? "Schon im Trend und kaufbereit nach der Trendregel: " + ready.join(", ") + "." : "");
+  } else {
+    $("#headline").textContent = "Zurzeit kommt kein schwacher Sektor von unten zurück";
+    $("#subline").textContent = "Kein Sektor war hinter dem S&P 500 zurück und dreht gleichzeitig mit Geldfluss. " + (ready.length ? "Schon im Trend und kaufbereit nach der Trendregel: " + ready.join(", ") + "." : "");
+  }
   const b = S.data.benchmark;
-  $("#kicker").textContent = "SPY " + pct(b.ret60) + " in 3 Monaten · " + pct(b.dist200) + " zum 200er EMA";
+  $("#kicker").textContent = "S&P 500 (SPY) " + pct(b.ret60) + " in 3 Monaten · " + pct(b.dist200) + " zum 200er EMA";
   $("#asof").textContent = "Kurse vom " + dayY(S.data.asof) + ", abgerufen " + new Date(S.data.fetched).toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"}) + " Uhr";
 }
 async function start() {
@@ -306,7 +422,7 @@ async function start() {
   S.N = Math.min(...S.data.sectors.map(s => s.rrg.tail.length));
   S.data.sectors.forEach(s => s.rrg.tail = s.rrg.tail.slice(-S.N));
   $("#weeks").max = S.N - 1;
-  headline(); buildMap(); buildRank(); buildPeriods(); buildReady(); buildPick();
+  headline(); seg($("#seg-past"), WIN_PAST, () => S.past, k => { S.past = k; drawRadar(); }); seg($("#seg-now"), WIN_NOW, () => S.now, k => { S.now = k; drawRadar(); }); drawRadar(); buildMap(); buildRank(); buildPeriods(); buildReady(); buildPick(); loadBreadth();
   render(0); tween(S.N - 1, 5000);
   const play = () => { if (S.t >= S.N - 1.01) { S.t = 0; render(0); } tween(S.N - 1, (S.N - 1 - S.t) / S.speed * 1000, true); };
   $("#play").onclick = () => { if (S.playing) { cancelAnimationFrame(S.raf); setPlaying(false); } else { $("#map").scrollIntoView({behavior: reduce() ? "auto" : "smooth", block: "center"}); play(); } };
@@ -317,7 +433,7 @@ async function start() {
   $("#refresh").onclick = async e => { e.target.disabled = true; e.target.textContent = "Lade ..."; try { await api("/api/sectors?fresh=1"); } catch (x) {} location.reload(); };
   $("#proof-strong").onclick = () => runProof("stark"); $("#proof-mid").onclick = () => runProof("mittel");
   let lastW = $("#map").parentNode.clientWidth, rz = 0;
-  new ResizeObserver(() => { clearTimeout(rz); rz = setTimeout(() => { const w = $("#map").parentNode.clientWidth; if (Math.abs(w - lastW) > 12) { lastW = w; buildMap(); render(S.t); if (S.sel) S.bub[S.sel].g.setAttribute("aria-pressed", "true"); } }, 120); }).observe($("#map").parentNode);
+  new ResizeObserver(() => { clearTimeout(rz); rz = setTimeout(() => { const w = $("#map").parentNode.clientWidth; if (Math.abs(w - lastW) > 12) { lastW = w; drawRadar(); buildMap(); render(S.t); if (S.sel) S.bub[S.sel].g.setAttribute("aria-pressed", "true"); } }, 120); }).observe($("#map").parentNode);
   $("#sheet-close").onclick = closeSheet; $("#scrim").onclick = closeSheet;
   document.addEventListener("keydown", e => { if (e.key === "Escape" && S.sel) closeSheet(); });
 }

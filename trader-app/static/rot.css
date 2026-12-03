@@ -170,3 +170,29 @@ h2{margin:0;font:600 19px/1.2 var(--serif)}
 .dock{width:min(1000px,calc(100% - 24px))}
 .weeknow{margin:6px 0 2px;font:600 17px/1.3 var(--serif);font-variant-numeric:tabular-nums}
 @media (max-width:700px){.dock .seg{order:2;width:auto;flex:1 1 40%}#speed button{flex:1;padding:0 8px}.scrub{flex-basis:calc(100% - 170px)}}
+
+/* wende radar */
+.radar{margin-bottom:30px}
+.radar-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:6px 0 10px}
+.ctl-l{font-size:12.5px;font-weight:650;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.radar-ctl .seg{background:var(--surface2)}
+#radar{width:100%;height:auto;display:block}
+#radar text{font-family:var(--sans)}
+.rd{cursor:pointer;outline:none}
+.rd .hit{fill:transparent}
+.rd:hover .hit,.rd:focus-visible .hit{fill:var(--surface2)}
+.rd.dim{opacity:.28}
+.rd .lbl{font-size:13px;fill:var(--muted)}
+.rd .lbl b{fill:var(--text);font-weight:700}
+.rd .sm{font-size:11px;fill:var(--muted)}
+.rd .hl{filter:drop-shadow(0 0 7px var(--lead))}
+.rd .flow{fill:none;stroke:#fff;stroke-opacity:.7;stroke-width:2;stroke-dasharray:5 14;stroke-linecap:round}
+@media (prefers-color-scheme:dark){.rd .flow{stroke:#0A0F1A;stroke-opacity:.55}}
+@media (prefers-reduced-motion:no-preference){.rd .flow{animation:flow 1.3s linear infinite}@keyframes flow{to{stroke-dashoffset:-19}}}
+.rd-h{font-size:11.5px;font-weight:650;fill:var(--muted);letter-spacing:.05em;text-transform:uppercase}
+.badge-t{font-size:12px;font-weight:700}
+
+.seg button{white-space:nowrap}
+.ctl-pair{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+@media (max-width:700px){.ctl-pair{width:100%}.ctl-pair .seg{flex:1}.ctl-pair .seg button{flex:1;padding:0 6px}.dock{gap:8px 10px}}
+.rank-card .seg{display:inline-flex}
