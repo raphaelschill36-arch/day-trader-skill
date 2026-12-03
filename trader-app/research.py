@@ -503,11 +503,155 @@ def show_etf(r):
         print("Vorwärts %s Tage:" % h, "  ".join("%s n=%d Ø Mehrrendite %+.2f%% (±%.2f) Treffer %.0f%%" % (kk, vv["n"], 100 * vv["avg_excess"], 196 * (vv["se"] or 0), 100 * vv["hit"]) for kk, vv in g.items() if vv["n"]))
 
 
+# ---------------------------------------------------------------- slow sector momentum against SPY buy and hold
+
+def month_ends(dates):
+    """Index of the last trading day of every month."""
+    out = []
+    for i in range(len(dates) - 1):
+        if dates[i][:7] != dates[i + 1][:7]:
+            out.append(i)
+    return out
+
+
+def momentum_months(series, cal, lookback, skip, n_top, cost=COST):
+    """Monthly returns of 'hold the n_top sectors with the best past return'.
+    series: {etf: {date: adjusted close}} (dividends included); cal: the common trading calendar (SPY's).
+    On each month's last trading day the sectors are ranked on the return of the last `lookback` months
+    (skipping the most recent `skip` months when skip > 0); the equal-weight basket is bought at the NEXT day's
+    close and held to the next month's equivalent close. Costs: `cost` per unit of weight traded.
+    Returns [(date of the month-end, return of the month)] and the sector lists."""
+    ends = month_ends(cal)
+    out, picks, prev = [], [], {}
+    lb, sk = lookback * 21, skip * 21
+    for a, b in zip(ends, ends[1:]):
+        if a - lb < 0 or b + 1 >= len(cal):
+            continue
+        ranked = []
+        for etf, px in series.items():
+            now, then = px.get(cal[a - sk]), px.get(cal[a - lb])
+            if now and then:
+                ranked.append((now / then - 1, etf))
+        if len(ranked) < n_top + 2:
+            continue
+        top = [e for _, e in sorted(ranked, reverse=True)[:n_top]]
+        w = {e: 1.0 / len(top) for e in top}
+        gross = 0.0
+        for e, we in w.items():
+            gross += we * (series[e][cal[b + 1]] / series[e][cal[a + 1]] - 1)
+        turnover = sum(abs(w.get(e, 0) - prev.get(e, 0)) for e in set(w) | set(prev))
+        out.append((cal[b], gross - cost * turnover))
+        picks.append((cal[a], top))
+        prev = w
+    return out, picks
+
+
+def benchmark_months(series, cal, equal_weight=False, cost=COST):
+    ends = month_ends(cal)
+    out, prev = [], {}
+    for a, b in zip(ends, ends[1:]):
+        if b + 1 >= len(cal):
+            continue
+        names = [e for e in series if series[e].get(cal[a + 1]) and series[e].get(cal[b + 1])] if equal_weight else ["SPY"]
+        names = names or ["SPY"]
+        w = {e: 1.0 / len(names) for e in names}
+        gross = sum(we * (series[e][cal[b + 1]] / series[e][cal[a + 1]] - 1) for e, we in w.items())
+        turnover = sum(abs(w.get(e, 0) - prev.get(e, 0)) for e in set(w) | set(prev)) if equal_weight else 0.0
+        out.append((cal[b], gross - cost * turnover))
+        prev = w
+    return out
+
+
+def curve_stats(months):
+    r = [x for _, x in months]
+    if len(r) < 12:
+        return None
+    eq, curve = 1.0, []
+    for x in r:
+        eq *= 1 + x
+        curve.append(eq)
+    years = len(r) / 12.0
+    peak, dd = 1.0, 0.0
+    for v in curve:
+        peak = max(peak, v)
+        dd = max(dd, 1 - v / peak)
+    sd = statistics.pstdev(r)
+    by_year = {}
+    for d, x in months:
+        by_year[d[:4]] = by_year.get(d[:4], 1.0) * (1 + x)
+    return {"months": len(r), "cagr": curve[-1] ** (1 / years) - 1, "vol": sd * math.sqrt(12), "sharpe": statistics.mean(r) / sd * math.sqrt(12) if sd else None,
+            "max_dd": dd, "total": curve[-1] - 1, "by_year": {y: v - 1 for y, v in by_year.items()}}
+
+
+def active_stats(months, bench):
+    """Monthly return minus the benchmark's, over the months both have."""
+    bm = dict(bench)
+    ex = [x - bm[d] for d, x in months if d in bm]
+    if len(ex) < 12:
+        return None
+    sd = statistics.pstdev(ex)
+    return {"n": len(ex), "avg_month": statistics.mean(ex), "ann": statistics.mean(ex) * 12, "t": statistics.mean(ex) / (sd / math.sqrt(len(ex))) if sd else None,
+            "beat": sum(1 for x in ex if x > 0) / len(ex)}
+
+
+def momentum_run(out_path, cache=None, progress=print):
+    d = engine.Data(cache_dir=cache)
+    daily = sectors.Daily(d, ttl=86400, pause=0.15, rng="10y")
+    spy = daily.bars("SPY")
+    cal = spy["dates"]
+    series = {"SPY": dict(zip(spy["dates"], spy["adj"]))}
+    sec = {}
+    for etf, _ in sectors.SECTORS:
+        b = daily.bars(etf)
+        sec[etf] = dict(zip(b["dates"], b["adj"]))
+    series.update(sec)
+    only_sec = dict(sec)
+    res = {"calendar": [cal[0], cal[-1]], "variants": {}}
+    spy_m = benchmark_months(series, cal)
+    ew_m = benchmark_months(only_sec, cal, equal_weight=True)
+    res["SPY halten"] = curve_stats(spy_m)
+    res["Alle 11 Sektoren gleich gewichtet"] = curve_stats(ew_m)
+    first_signal = {}
+    for lb, sk, name in ((3, 0, "3 Monate"), (6, 0, "6 Monate"), (12, 0, "12 Monate"), (12, 1, "12 Monate ohne letzten")):
+        for n in (1, 2, 3, 4, 5):
+            months, picks = momentum_months(only_sec, cal, lb, sk, n)
+            key = "%s | Top %d" % (name, n)
+            common = [(dd, x) for dd, x in months if dd >= months[0][0]]
+            spy_c = [(dd, x) for dd, x in spy_m if dd >= months[0][0]]
+            res["variants"][key] = {"stats": curve_stats(months), "vs_spy": active_stats(months, spy_m), "vs_ew": active_stats(months, ew_m),
+                                    "spy_same_period": curve_stats(spy_c), "from": months[0][0],
+                                    "last_picks": picks[-1][1], "halves": {
+                                        "erste Hälfte": [curve_stats(months[:len(months) // 2]), curve_stats(spy_c[:len(months) // 2])],
+                                        "zweite Hälfte": [curve_stats(months[len(months) // 2:]), curve_stats(spy_c[len(months) // 2:])]}}
+            progress(key)
+    json.dump(res, open(out_path, "w"), indent=1)
+    return res
+
+
+def show_momentum(r):
+    p = lambda s: "%+5.1f%%/J  Schwankung %4.1f%%  Sharpe %4.2f  größter Rückgang %3.0f%%  gesamt %+5.0f%%" % (
+        100 * s["cagr"], 100 * s["vol"], s["sharpe"], 100 * s["max_dd"], 100 * s["total"])
+    print("Kalender", r["calendar"])
+    print("%-34s" % "SPY halten", p(r["SPY halten"]))
+    print("%-34s" % "11 Sektoren gleich gewichtet", p(r["Alle 11 Sektoren gleich gewichtet"]))
+    for k, v in r["variants"].items():
+        s, a, e = v["stats"], v["vs_spy"], v["vs_ew"]
+        print("%-34s" % k, p(s), "| gg. SPY %+.1f%%/J (t=%.1f, schlägt SPY in %.0f%% der Monate)" % (100 * a["ann"], a["t"], 100 * a["beat"]), "| gg. 11 gleich gew. %+.1f%%/J (t=%.1f)" % (100 * e["ann"], e["t"]), "| ab", v["from"])
+    k = "6 Monate | Top 3"
+    for h, (m, sp) in r["variants"][k]["halves"].items():
+        print("Hälften", k, h, "Momentum %+.1f%%/J | SPY %+.1f%%/J" % (100 * m["cagr"], 100 * sp["cagr"]))
+    for k in ("6 Monate | Top 3", "12 Monate | Top 3"):
+        print("Kalenderjahre", k, " ".join("%s %+.0f%%" % (y, 100 * x) for y, x in r["variants"][k]["stats"]["by_year"].items()))
+    print("Kalenderjahre SPY ", " ".join("%s %+.0f%%" % (y, 100 * x) for y, x in r["SPY halten"]["by_year"].items()))
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit("usage: research.py [etf] OUT_JSON [CACHE_DIR]")
     args = sys.argv[1:]
-    if args[0] == "trend":
+    if args[0] == "momentum":
+        show_momentum(momentum_run(args[1], args[2] if len(args) > 2 else None, progress=lambda m: print(m, flush=True)))
+    elif args[0] == "trend":
         show_trend(trend_run(args[1], args[2] if len(args) > 2 else None, progress=lambda m: print(m, flush=True)))
     elif args[0] == "etf":
         show_etf(etf_run(args[1], args[2] if len(args) > 2 else None, progress=lambda m: print(m, flush=True)))

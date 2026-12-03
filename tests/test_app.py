@@ -411,6 +411,45 @@ class Sectors(unittest.TestCase):
             self.assertAlmostEqual(ratio, tail[-1][0], delta=0.006)
             self.assertAlmostEqual(mom, tail[-1][1], delta=0.006)
 
+    def test_momentum_picks_the_best_and_counts_costs(self):
+        research = load("trader-app", "research")
+        days = []
+        d0 = datetime.date(2023, 1, 2)
+        while len(days) < 400:
+            if d0.weekday() < 5:
+                days.append(d0.isoformat())
+            d0 += datetime.timedelta(days=1)
+        grow = lambda g: {d: 100.0 * (1 + g) ** i for i, d in enumerate(days)}
+        series = {"A": grow(0.0010), "B": grow(0.0005), "C": grow(0.0001), "D": grow(-0.0002), "E": grow(0.0003)}
+        months, picks = research.momentum_months(series, days, 3, 0, 1)
+        self.assertTrue(months)
+        self.assertTrue(all(p[1] == ["A"] for p in picks))                      # always the steepest riser
+        # one month of A is about 21 trading days of +0.1 %; the first month also pays the entry cost
+        self.assertAlmostEqual(months[1][1], (1.001 ** 21) - 1, delta=0.004)
+        self.assertLess(months[0][1], months[1][1])                              # entry cost in month one only
+        top2, p2 = research.momentum_months(series, days, 3, 0, 2)
+        self.assertEqual(sorted(p2[0][1]), ["A", "B"])
+        bench = research.benchmark_months({"SPY": grow(0.0004)}, days)
+        self.assertAlmostEqual(bench[0][1], 1.0004 ** 21 - 1, delta=0.003)
+        st = research.curve_stats(months)
+        self.assertGreater(st["cagr"], 0.2)
+        self.assertEqual(sorted(research.month_ends(["2023-01-30", "2023-01-31", "2023-02-01", "2023-02-28", "2023-03-01"])), [1, 3])
+
+    def test_adjusted_close_is_read(self):
+        tmp = tempfile.mkdtemp()
+        fake_chart(os.path.join(tmp, "AAA-2y1d.json"), [100 + i * 0.1 for i in range(80)])
+        p = os.path.join(tmp, "AAA-2y1d.json")
+        with open(p) as fh:
+            doc = json.load(fh)
+        n = len(doc["chart"]["result"][0]["timestamp"])
+        doc["chart"]["result"][0]["indicators"]["adjclose"] = [{"adjclose": [50.0 + i * 0.1 for i in range(n)]}]
+        with open(p, "w") as fh:
+            json.dump(doc, fh)
+        b = sectors.Daily(engine.Data(offline=tmp)).bars("AAA")
+        self.assertAlmostEqual(b["adj"][0], 50.0)
+        self.assertAlmostEqual(b["c"][0], 100.0)
+        shutil.rmtree(tmp)
+
     def test_etf_trade_by_hand(self):
         research = load("trader-app", "research")
         n = 40

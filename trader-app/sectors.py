@@ -201,8 +201,9 @@ class Daily(object):
             if datetime.datetime.utcfromtimestamp(stamps[-1]).date() == datetime.datetime.utcfromtimestamp(live_t).date():
                 closes[-1] = float(live)
         q = res["indicators"]["quote"][0]
+        adjs = ((res["indicators"].get("adjclose") or [{}])[0] or {}).get("adjclose") or []
         opens, highs, lows, vols = q.get("open") or [], q.get("high") or [], q.get("low") or [], q.get("volume") or []
-        dates, c, op, hi, lo, vo = [], [], [], [], [], []
+        dates, c, op, hi, lo, vo, ad = [], [], [], [], [], [], []
         for i, (ts, x) in enumerate(zip(stamps, closes)):
             if x is None:
                 continue
@@ -210,19 +211,21 @@ class Daily(object):
             h = highs[i] if i < len(highs) and highs[i] is not None else x
             l = lows[i] if i < len(lows) and lows[i] is not None else x
             v = vols[i] if i < len(vols) else None
+            aj = adjs[i] if i < len(adjs) and adjs[i] is not None else x
             d = datetime.datetime.utcfromtimestamp(ts).date().isoformat()
             if dates and dates[-1] == d:
-                c[-1], op[-1], hi[-1], lo[-1], vo[-1] = x, o, h, l, v      # a live tick on the same day replaces the earlier value
+                c[-1], op[-1], hi[-1], lo[-1], vo[-1], ad[-1] = x, o, h, l, v, aj      # a live tick on the same day replaces the earlier value
             else:
                 dates.append(d)
                 c.append(float(x))
+                ad.append(float(aj))
                 op.append(float(o))
                 hi.append(float(h))
                 lo.append(float(l))
                 vo.append(v)
         if len(c) < 60:
             raise AppError("only %d daily bars for %s" % (len(c), sym))
-        return {"dates": dates, "o": op, "c": c, "h": hi, "l": lo, "v": vo}
+        return {"dates": dates, "o": op, "c": c, "h": hi, "l": lo, "v": vo, "adj": ad}
 
 
 # ---------------------------------------------------------------- the sector overview
