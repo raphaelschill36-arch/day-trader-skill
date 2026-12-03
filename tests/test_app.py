@@ -382,6 +382,35 @@ class Sectors(unittest.TestCase):
         st = research.stats([{"R": 1.0, "days": 2, "why": "target"}, {"R": -1.0, "days": 4, "why": "stop"}, {"R": -1.0, "days": 6, "why": "stop"}])
         self.assertEqual((st["n"], round(st["win"], 3), round(st["avg_R"], 3)), (3, 0.333, -0.333))
 
+    def test_fast_quadrant_matches_the_original_rotation(self):
+        research = load("trader-app", "research")
+        import random as _r
+        rnd = _r.Random(5)
+        def walk(drift, n=700):
+            x, out = 100.0, []
+            for _ in range(n):
+                x *= 1 + drift + rnd.gauss(0, 0.01)
+                out.append(x)
+            return out
+        start = datetime.date(2022, 1, 3)
+        days = []
+        d0 = start
+        while len(days) < 700:
+            if d0.weekday() < 5:
+                days.append(d0.isoformat())
+            d0 += datetime.timedelta(days=1)
+        sec = {"dates": days, "c": walk(0.0004)}
+        spy = {"dates": days, "c": walk(0.0003)}
+        sec_final = {research.week_key(d): c for d, c in zip(days, sec["c"])}
+        spy_final = {research.week_key(d): c for d, c in zip(days, spy["c"])}
+        for i in (150, 333, 460, 699):
+            cut = lambda b: {"dates": b["dates"][:i + 1], "c": b["c"][:i + 1]}
+            tail = sectors.rrg(cut(sec), cut(spy))
+            keys = sorted(k for k in sec_final if k <= research.week_key(days[i]))
+            ratio, mom = research.fast_quadrant(sec_final, spy_final, keys, sec["c"][i] / spy["c"][i])
+            self.assertAlmostEqual(ratio, tail[-1][0], delta=0.006)
+            self.assertAlmostEqual(mom, tail[-1][1], delta=0.006)
+
     def test_etf_trade_by_hand(self):
         research = load("trader-app", "research")
         n = 40

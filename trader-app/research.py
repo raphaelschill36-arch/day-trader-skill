@@ -293,11 +293,9 @@ def etf_signals(daily, hist):
     return out
 
 
-def etf_trades(daily, sig, mode, exit_name):
-    """mode: 'wende' (Wende, Kandidat), 'alle' (also Beobachten), 'zufall' (every day: the baseline).
-    One position per ETF at a time."""
+def etf_trades_for(daily, sig, ok, exit_name):
+    """Trades for every ETF day whose signal is in `ok` (None = every day: the baseline). One position per ETF."""
     spec = ETF_EXITS[exit_name]
-    ok = {"wende": ("Wende", "Kandidat"), "alle": ("Wende", "Kandidat", "Beobachten")}.get(mode)
     trades = []
     for etf, labs in sig.items():
         b = daily.bars(etf)
@@ -310,6 +308,12 @@ def etf_trades(daily, sig, mode, exit_name):
                 busy = tr["exit_i"]
                 trades.append(dict(tr, etf=etf, date=b["dates"][s], year=b["dates"][s][:4], label=labs[s]))
     return trades
+
+
+def etf_trades(daily, sig, mode, exit_name):
+    """mode: 'wende' (Wende, Kandidat), 'alle' (also Beobachten), 'zufall' (every day: the baseline)."""
+    ok = {"wende": ("Wende", "Kandidat"), "alle": ("Wende", "Kandidat", "Beobachten")}.get(mode)
+    return etf_trades_for(daily, sig, ok, exit_name)
 
 
 def portfolio(daily, trades, bench, risk_pct=0.01, max_pos=2):
@@ -351,6 +355,116 @@ def portfolio(daily, trades, bench, risk_pct=0.01, max_pos=2):
             "spy_cagr": (spy[-1] / spy[0]) ** (1 / years) - 1, "spy_max_dd": spy_dd, "end": curve[-1]}
 
 
+def week_key(date):
+    import datetime
+    y, w, _ = datetime.date.fromisoformat(date).isocalendar()
+    return (y, w)
+
+
+def fast_quadrant(sec_final, spy_final, keys, cur_rs, n=10, m=5):
+    """Same numbers as sectors.rrg on the cut-off history, without rebuilding the weekly series every day.
+    sec_final / spy_final: {week: close of that week's last bar}; keys: the weeks up to and including today's
+    (today's week is still open: its relative strength is cur_rs). Returns (ratio, momentum) or None."""
+    rs = [sec_final[k] / spy_final[k] for k in keys[:-1]] + [cur_rs]
+    if len(rs) < n + m:
+        return None
+    ratio = [100.0 * rs[i] / (sum(rs[i - n + 1:i + 1]) / n) for i in range(len(rs) - m, len(rs))]
+    return ratio[-1], 100.0 * ratio[-1] / (sum(ratio) / m)
+
+
+def sector_histories(daily):
+    """Every bar from START on: ({etf: {bar: comeback label}}, {etf: {bar: trend signal}}, benchmark bars).
+    Both use only the data up to that bar. The trend signal is sectors.etf_signal ('stark', 'mittel', 'keins')."""
+    bench = daily.bars(sectors.BENCH)
+    bpos = {d: i for i, d in enumerate(bench["dates"])}
+    spy_final, spy_keys = {}, []
+    for i, d in enumerate(bench["dates"]):
+        spy_final[week_key(d)] = bench["c"][i]
+    spy_cache = {}
+    comeback_h, trend_h = {}, {}
+    for etf, name in sectors.SECTORS:
+        try:
+            b = daily.bars(etf)
+        except sectors.AppError:
+            continue
+        sec_final = {}
+        for i, d in enumerate(b["dates"]):
+            sec_final[week_key(d)] = b["c"][i]
+        cl, tr = {}, {}
+        for i in range(START, len(b["c"])):
+            d = b["dates"][i]
+            if d not in bpos:
+                continue
+            j = bpos[d]
+            if j not in spy_cache:
+                bp = prefix(bench, j + 1)
+                spy_cache[j] = (bp, sectors.chart_state(bp))
+            bp, spy0 = spy_cache[j]
+            st = sectors.sector_row(etf, name, prefix(b, i + 1), bp, spy0, with_rrg=False)
+            cl[i] = st["comeback"]["label"]
+            keys = sorted(k for k in sec_final if k <= week_key(d) and k in spy_final)
+            fq = fast_quadrant(sec_final, spy_final, keys, b["c"][i] / bench["c"][j]) if keys else None
+            if fq:
+                st["rrg"] = {"quadrant": sectors.quadrant(*fq)}
+                tr[i] = sectors.etf_signal(st)["signal"]
+        comeback_h[etf], trend_h[etf] = cl, tr
+    return comeback_h, trend_h, bench
+
+
+def trend_run(out_path, cache=None, progress=print):
+    d = engine.Data(cache_dir=cache)
+    daily = sectors.Daily(d, ttl=86400, pause=0.15, rng="10y")
+    progress("histories (comeback and trend signal, every day, 10 years) ...")
+    comeback_h, trend_h, bench = sector_histories(daily)
+    res = {"from": bench["dates"][START], "to": bench["dates"][-1], "variants": {}, "signal_days": {}}
+    all_days = sum(len(v) for v in trend_h.values())
+    for lab in ("stark", "mittel", "keins"):
+        res["signal_days"][lab] = sum(1 for v in trend_h.values() for x in v.values() if x == lab) / all_days
+    for exit_name in ETF_EXITS:
+        for name, ok in (("Trend stark", ("stark",)), ("Trend stark oder mittel", ("stark", "mittel")), ("Zufall", None)):
+            tr = etf_trades_for(daily, trend_h, ok, exit_name)
+            res["variants"]["%s | %s" % (name, exit_name)] = {
+                "stats": stats(tr), "ret_avg": statistics.mean(t["ret"] for t in tr) if tr else None,
+                "by_year": {y: stats([t for t in tr if t["year"] == y]) for y in sorted({t["year"] for t in tr})},
+                "portfolio": portfolio(daily, tr, bench) if tr else None}
+            progress("%s | %s: %d trades" % (name, exit_name, len(tr)))
+    # the full trade plan of the page (staged exits, breakeven, half off at 2R, pace turns negative)
+    for m in ("stark", "mittel"):
+        r = sectors.rotation_backtest(daily, 50.0, 10000.0, min_signal=m)
+        r.pop("trades", None)
+        r.pop("equity", None)
+        r.pop("dates", None)
+        res["plan_" + m] = r
+        progress("plan test %s: %d trades" % (m, r["summary"]["count"]))
+    # forward excess return of an ETF after a trend signal
+    bpos = {d_: i for i, d_ in enumerate(bench["dates"])}
+    fwd = {}
+    for h in (10, 20, 40, 60):
+        g = {"stark": [], "mittel": [], "keins": []}
+        for etf, sg in trend_h.items():
+            b = daily.bars(etf)
+            for i, lab in sg.items():
+                j = bpos.get(b["dates"][i])
+                if j is None or i + h >= len(b["c"]) or j + h >= len(bench["c"]):
+                    continue
+                g[lab].append((b["c"][i + h] / b["c"][i] - 1) - (bench["c"][j + h] / bench["c"][j] - 1))
+        fwd[str(h)] = {k: {"n": len(v), "avg_excess": statistics.mean(v) if v else None,
+                           "se": statistics.pstdev(v) / math.sqrt(len(v)) if len(v) > 1 else None,
+                           "hit": sum(1 for x in v if x > 0) / len(v) if v else None} for k, v in g.items()}
+    res["forward"] = fwd
+    json.dump(res, open(out_path, "w"), indent=1)
+    return res
+
+
+def show_trend(r):
+    show_etf(dict(r, forward=r["forward"]))
+    print("Anteil der ETF-Tage:", {k: "%.0f%%" % (100 * v) for k, v in r["signal_days"].items()})
+    for m in ("stark", "mittel"):
+        s = r["plan_" + m]["summary"]
+        print("Voller Plan, Signal %s: %d Trades, Trefferquote %.0f%%, Ø R %+.2f, Gewinn %+.0f$ auf 10.000$ (%+.1f%%), größter Rückgang %.0f$ | SPY halten %+.1f%%" % (
+            m, s["count"], 100 * s["win_rate"], s["avg_R"], s["net"], 100 * s["return"], s["max_drawdown"], 100 * s["spy_return"]))
+
+
 def etf_run(out_path, cache=None, progress=print):
     d = engine.Data(cache_dir=cache)
     daily = sectors.Daily(d, ttl=86400, pause=0.15, rng="10y")
@@ -382,7 +496,7 @@ def show_etf(r):
         if p:
             print("%-26s   Konto: %+.1f%% pro Jahr, größter Rückgang %.0f%%, investiert %.0f%% der Zeit | SPY halten: %+.1f%% pro Jahr, größter Rückgang %.0f%%" % (
                 "", 100 * p["cagr"], 100 * p["max_dd"], 100 * p["in_market"], 100 * p["spy_cagr"], 100 * p["spy_max_dd"]))
-    for k in ("wende | 2R/20T", "alle | 2R/20T", "zufall | 2R/20T", "wende | Nachziehstop/60T", "alle | Nachziehstop/60T", "zufall | Nachziehstop/60T"):
+    for k in r["variants"]:
         v = r["variants"][k]["by_year"]
         print(k, " | ".join("%s %+.2f (n=%d)" % (y, s["avg_R"], s["n"]) for y, s in v.items()))
     for h, g in r["forward"].items():
@@ -393,7 +507,9 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit("usage: research.py [etf] OUT_JSON [CACHE_DIR]")
     args = sys.argv[1:]
-    if args[0] == "etf":
+    if args[0] == "trend":
+        show_trend(trend_run(args[1], args[2] if len(args) > 2 else None, progress=lambda m: print(m, flush=True)))
+    elif args[0] == "etf":
         show_etf(etf_run(args[1], args[2] if len(args) > 2 else None, progress=lambda m: print(m, flush=True)))
     else:
         show(run(args[0], args[1] if len(args) > 1 else None, progress=lambda m: print(m, flush=True)))
