@@ -405,7 +405,7 @@ class Sectors(unittest.TestCase):
         spy_final = {research.week_key(d): c for d, c in zip(days, spy["c"])}
         for i in (150, 333, 460, 699):
             cut = lambda b: {"dates": b["dates"][:i + 1], "c": b["c"][:i + 1]}
-            tail = sectors.rrg(cut(sec), cut(spy))
+            tail = sectors.rrg(cut(sec), cut(spy), tail=1)
             keys = sorted(k for k in sec_final if k <= research.week_key(days[i]))
             ratio, mom = research.fast_quadrant(sec_final, spy_final, keys, sec["c"][i] / spy["c"][i])
             self.assertAlmostEqual(ratio, tail[-1][0], delta=0.006)
