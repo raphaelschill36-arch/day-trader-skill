@@ -157,11 +157,13 @@ function pickEtf(etf, scroll) {
   if (S.pick && scroll) $("#detail").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center"});
 }
 function candleSvg(c, n, W) {
-  const H = 190, pl = 6, pr = 44, pt = 8, pb = 20, lo = Math.min(...c.map(x => x.l)), hi = Math.max(...c.map(x => x.h)), sp = (hi - lo) || 1;
+  const H = 190, pl = 6, pr = 44, pt = 8, pb = 20, ev = c.flatMap(x => [x.e50, x.e200]).filter(v => v != null), lo = Math.min(...c.map(x => x.l), ...ev), hi = Math.max(...c.map(x => x.h), ...ev), sp = (hi - lo) || 1;
   const y = v => pt + (H - pt - pb) * (1 - (v - lo) / sp), cw = (W - pl - pr) / c.length;
   let o = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Kerzenchart der letzten ' + c.length + ' Handelstage">';
   o += '<rect x="' + (pl + cw * (c.length - n)) + '" y="' + pt + '" width="' + cw * n + '" height="' + (H - pt - pb) + '" rx="6" fill="var(--accent)" opacity=".10"/>';
   for (let k = 0; k <= 3; k++) { const v = lo + sp * k / 3, yy = y(v); o += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + yy + '" y2="' + yy + '" stroke="var(--line)"/><text x="' + (W - pr + 4) + '" y="' + (yy + 4) + '" class="sm">' + nf(v, 2) + "</text>"; }
+  const ema = (k, attrs) => { const pts = c.map((x, i) => x[k] == null ? null : (pl + cw * (i + .5)).toFixed(1) + "," + y(x[k]).toFixed(1)).filter(Boolean); return pts.length > 1 ? '<polyline fill="none" ' + attrs + ' points="' + pts.join(" ") + '"/>' : ""; };
+  o += ema("e200", 'stroke="var(--ema200)" stroke-width="2.4"') + ema("e50", 'stroke="var(--ema50)" stroke-width="2" stroke-dasharray="5 4"');
   c.forEach((x, i) => {
     const up = x.c >= x.o, col = up ? "var(--lead)" : "var(--lag)", cx = pl + cw * (i + .5), bw = Math.max(2, cw * .62), top = y(Math.max(x.o, x.c)), bh = Math.max(1.5, Math.abs(y(x.o) - y(x.c)));
     o += '<g><title>' + x.d + "  O " + nf(x.o, 2) + "  H " + nf(x.h, 2) + "  L " + nf(x.l, 2) + "  S " + nf(x.c, 2) + '</title><line x1="' + cx + '" x2="' + cx + '" y1="' + y(x.h) + '" y2="' + y(x.l) + '" stroke="' + col + '" stroke-width="1.4"/><rect x="' + (cx - bw / 2) + '" y="' + top + '" width="' + bw + '" height="' + bh + '" rx="1.5" fill="' + col + '"/></g>';
@@ -183,6 +185,19 @@ function relSvg(r, n, W) {
   [0, Math.floor((r.length - 1) / 2), r.length - 1].forEach(i => o += '<text x="' + Math.min(Math.max(x(i), 22), W - pr - 10) + '" y="' + (H - 5) + '" text-anchor="middle" class="sm">' + r[i].d.slice(8) + "." + r[i].d.slice(5, 7) + ".</text>");
   return o + "</svg>";
 }
+function extText(e) {
+  if (!e || e.dist50 == null) return '<p class="hint">Zu wenig Kursverlauf für die EMAs.</p>';
+  const a50 = e.atr50, up200 = e.dist200 != null && e.dist200 > 0;
+  let tag, cls, txt;
+  if (e.dist200 != null && !up200) { tag = "unter dem 200er"; cls = "weak"; txt = "Der Kurs liegt unter dem 200er EMA: kein Aufwärtstrend im großen Bild. Ein Einstieg wäre ein Turnaround-Versuch."; }
+  else if (a50 >= 3 || (e.dist200 != null && e.dist200 >= 0.12)) { tag = "weit gelaufen"; cls = "dn"; txt = "Der Kurs ist weit vom Durchschnitt weggelaufen. Wer jetzt einsteigt, hat den sinnvollen Stop (unter dem 50er) weit weg: das Risiko pro Aktie ist groß oder die Stückzahl klein. Meist ist es besser, auf einen Rücksetzer zum 50er zu warten."; }
+  else if (a50 >= 1.5) { tag = "etwas gedehnt"; cls = "weak"; txt = "Der Kurs ist ein Stück über dem 50er. Einstieg geht, der Stop ist aber schon ein Stück entfernt."; }
+  else if (a50 >= 0) { tag = "nah am 50er"; cls = "up"; txt = "Der Kurs liegt nah am 50er EMA: ein Stop darunter ist kurz, das Chance-Risiko-Verhältnis ist hier am günstigsten."; }
+  else { tag = "unter dem 50er"; cls = "weak"; txt = "Der Kurs liegt unter dem 50er, aber noch über dem 200er: eine Schwächephase im Aufwärtstrend."; }
+  return '<p><span class="chip ' + (cls === "up" ? "lead" : cls === "dn" ? "lag" : "weak") + '">' + tag + "</span> " + txt + "</p>"
+    + '<div class="ex-grid"><div><span class="mute">Abstand zum 50er</span><b>' + pct(e.dist50) + " · " + nf(e.atr50, 1, true) + ' ATR</b></div><div><span class="mute">Abstand zum 200er</span><b>' + (e.dist200 == null ? "-" : pct(e.dist200) + " · " + nf(e.atr200, 1, true) + " ATR") + '</b></div><div><span class="mute">Stop unter dem 50er wäre</span><b>' + (e.dist50 > 0 ? nf(100 * e.dist50, 1) + " % entfernt" : "schon unterschritten") + "</b></div></div>"
+    + '<p class="hint">ATR = die durchschnittliche Tagesspanne der letzten 14 Tage. Faustregel, kein Gesetz: ab etwa 3 ATR über dem 50er gilt ein Wert als gedehnt.</p>';
+}
 function partners(s) {
   const rows = S.data.sectors.map(t => ({t, v: R(t).now})), L = rows.filter(x => x.v < 0), G = rows.filter(x => x.v >= 0);
   const mine = R(s).now, isG = mine >= 0, other = isG ? L : G, sum = other.reduce((a, x) => a + Math.abs(x.v), 0);
@@ -198,8 +213,9 @@ function renderDetail() {
   el.hidden = false;
   el.innerHTML = '<div class="dt-head"><div><h3><b>' + s.etf + "</b> " + esc(s.name) + '</h3><p class="hint">Letzte ' + winName + ": " + '<b class="' + (r.now >= 0 ? "up" : "dn") + '">' + nf(100 * r.now, 1, true) + " PP</b> gegenüber dem S&amp;P 500 (ETF " + nf(100 * r.ret, 1, true) + " %, davor " + nf(100 * r.prev, 1, true) + " PP)"
     + (cm != null ? ", Geldfluss " + nf(cm, 2, true) : "") + '.</p></div><div class="dt-btns"><button type="button" class="btn" id="dt-stocks">Aktien ansehen</button><button type="button" class="btn ghost" id="dt-close" aria-label="Schließen">✕</button></div></div>'
-    + '<div class="dt-grid"><div><h4>Kerzen, letzte ' + c.length + " Tage</h4>" + candleSvg(c, n, W > 700 ? W / 2 - 12 : W) + '<p class="hint">Grün = Schluss über Eröffnung. Das getönte Feld sind die gewählten ' + winName + '.</p></div>'
+    + '<div class="dt-grid"><div><h4>Kerzen, letzte ' + c.length + " Tage</h4>" + candleSvg(c, n, W > 700 ? W / 2 - 12 : W) + '<p class="hint"><span class="lg e200"></span> 200er EMA <span class="lg e50"></span> 50er EMA (gestrichelt). Grün = Schluss über Eröffnung, das getönte Feld sind die gewählten ' + winName + '.</p></div>'
     + "<div><h4>Im Verhältnis zum S&amp;P 500</h4>" + relSvg(rel, n, W > 700 ? W / 2 - 12 : W) + '<p class="hint">Beide starten bei 100. Die dicke Linie ist der ETF, die graue der S&amp;P 500. Liegt die dicke Linie darüber, läuft der ETF dem Index davon.</p></div></div>'
+    + "<h4>Wie weit ist er schon gelaufen?</h4>" + extText(s.rot.ext)
     + "<h4>" + verb + "</h4><div class=\"pt-list\">" + p.list.map(x => '<div class="pt-row"><span><b>' + x.etf + "</b> " + esc(x.name) + '</span><span class="pt-bar"><i style="width:' + Math.round(x.share * 100) + '%;background:var(' + (p.isG ? "--lag" : "--lead") + ')"></i></span><span class="pt-v">' + Math.round(x.share * 100) + " % · " + nf(100 * x.v, 1, true) + " PP</span></div>").join("") + "</div>"
     + '<p class="hint">' + s.etf + " " + pw + " rechnerisch anteilig zu den ETFs auf der anderen Seite, im Verhältnis ihrer Mehr- oder Minderrendite gegen den S&amp;P 500. Das ist die Aufteilung der Bänder oben, keine gemessenen Einzelflüsse.</p>";
   $("#dt-stocks").addEventListener("click", () => selectEtf(s.etf, true));

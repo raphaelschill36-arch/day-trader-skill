@@ -335,15 +335,22 @@ def rotation_state(sector, bench):
     # the last 30 bars as candles, and the sector and the index side by side (both set to 100 at the first bar)
     pos = {d: i for i, d in enumerate(bench["dates"])}
     candles, line = [], []
+    e50, e200 = ema_series(sector["c"], 50), ema_series(sector["c"], 200)
     for i in range(max(0, len(sector["dates"]) - 30), len(sector["dates"])):
         d = sector["dates"][i]
         j = pos.get(d)
         if j is None:
             continue
-        candles.append({"d": d, "o": (sector.get("o") or sector["c"])[i], "h": sector["h"][i], "l": sector["l"][i], "c": sector["c"][i]})
+        candles.append({"d": d, "o": (sector.get("o") or sector["c"])[i], "h": sector["h"][i], "l": sector["l"][i], "c": sector["c"][i], "e50": e50[i], "e200": e200[i]})
         line.append((sector["c"][i], bench["c"][j]))
     rel = [{"d": c["d"], "etf": 100 * a / line[0][0], "spy": 100 * b / line[0][1]} for c, (a, b) in zip(candles, line)]
-    return {"windows": out, "daily": daily, "candles": candles, "rel": rel}
+    # how far the price has run from its 50 and 200 EMA, in percent and in daily ranges (ATR)
+    a, last = atr(sector), sector["c"][-1]
+    ext = {"close": last, "atr": a, "ema50": e50[-1], "ema200": e200[-1]}
+    for k, e in (("50", e50[-1]), ("200", e200[-1])):
+        ext["dist" + k] = None if not e else last / e - 1
+        ext["atr" + k] = None if not e or not a else (last - e) / a
+    return {"windows": out, "daily": daily, "candles": candles, "rel": rel, "ext": ext}
 
 
 def volume_window(b, n):
