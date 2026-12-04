@@ -305,6 +305,47 @@ def aligned_returns(sector, bench, n, back=0):
     return sector["c"][i1] / sector["c"][i0] - 1, bench["c"][j1] / bench["c"][j0] - 1
 
 
+def turn_state(b, bench, look=15):
+    """The turning point: the lowest low of the last `look` bars, if the price fell clearly into it (at least
+    2.5 ATR from the 20-bar high before it) and has turned up since. Reports how far it has bounced (in percent and in
+    ATR), whether volume came back (up-day volume against down-day volume since the low, and the last three days
+    against the 20 before them) and whether the sector beat the index since the low.
+    status: "turn" (bounce of at least 1 ATR, more volume on up days than on down days, ahead of the index), "first" (bounce of at least 1 ATR only),
+    None otherwise. stage: "early" (up to 2.5 ATR over the low), "running" (up to 5), "late" (more): late means the move
+    is already largely made."""
+    n = len(b["c"])
+    if n < look + 25:
+        return None
+    a = atr(b)
+    if not a:
+        return None
+    li = min(range(n - look, n), key=lambda i: b["l"][i])
+    if li >= n - 1:
+        return {"status": None, "reason": "am Tief"}
+    drop = max(b["h"][max(0, li - 20):li + 1]) - b["l"][li]
+    if drop < 2.5 * a:
+        return {"status": None, "reason": "kein klarer Rücksetzer"}
+    last, low = b["c"][-1], b["l"][li]
+    bounce = last - low
+    up_v = sum(b["v"][i] or 0 for i in range(li + 1, n) if b["c"][i] > b["c"][i - 1])
+    dn_v = sum(b["v"][i] or 0 for i in range(li + 1, n) if b["c"][i] < b["c"][i - 1])
+    rec, base = [x for x in b["v"][-3:] if x], [x for x in b["v"][-23:-3] if x]
+    ratio = (sum(rec) / len(rec)) / (sum(base) / len(base)) if rec and len(base) >= 10 else None
+    updown = up_v / dn_v if dn_v else (None if not up_v else 9.9)
+    vol_ok = updown is not None and updown >= 1.15
+    pos = {d: i for i, d in enumerate(bench["dates"])}
+    j = pos.get(b["dates"][li])
+    rel = None if j is None else (last / b["c"][li]) / (bench["c"][-1] / bench["c"][j]) - 1
+    ahead = rel is not None and rel > 0
+    stage = "early" if bounce <= 2.5 * a else "running" if bounce <= 5 * a else "late"
+    status = None
+    if bounce >= a:
+        status = "turn" if vol_ok and ahead else "first"
+    return {"status": status, "stage": stage, "level": low, "date": b["dates"][li], "days": n - 1 - li, "drop_atr": drop / a,
+            "bounce_pct": last / low - 1, "bounce_atr": bounce / a, "vol_ratio": ratio, "updown": updown, "vol_ok": vol_ok,
+            "rel_since": rel, "stop_pct": 1 - low / last}
+
+
 def rotation_state(sector, bench):
     """Where the money moved over the last days, measured against the S&P 500, for 3, 5 and 10 trading days:
     now = the sector's return minus the index's over the last n days, prev = the same over the n days before
@@ -350,7 +391,7 @@ def rotation_state(sector, bench):
     for k, e in (("50", e50[-1]), ("200", e200[-1])):
         ext["dist" + k] = None if not e else last / e - 1
         ext["atr" + k] = None if not e or not a else (last - e) / a
-    return {"windows": out, "daily": daily, "candles": candles, "rel": rel, "ext": ext}
+    return {"windows": out, "daily": daily, "candles": candles, "rel": rel, "ext": ext, "turn": turn_state(sector, bench)}
 
 
 def volume_window(b, n):
@@ -456,7 +497,7 @@ def overview(daily, vix_daily=None):
         except AppError as e:
             errors.append({"symbol": VIX, "error": str(e)})
     return {"asof": bench["dates"][-1], "fetched": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "benchmark": dict(spy0, etf=BENCH), "sectors": rows, "market": market_state(bench, rows, vix), "errors": errors}
+            "benchmark": dict(spy0, etf=BENCH), "sectors": rows, "market": dict(market_state(bench, rows, vix), turn=turn_state(bench, bench)), "errors": errors}
 
 
 # ---------------------------------------------------------------- the stocks inside an ETF

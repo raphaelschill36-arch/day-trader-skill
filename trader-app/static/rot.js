@@ -97,7 +97,7 @@ function drawFlow() {
     g.setAttribute("aria-label", s.etf + " " + s.name + ", " + nf(100 * x_.v, 1, true) + " Prozentpunkte gegen den S&P 500 in den letzten " + winName + (cmf != null ? ", Geldfluss " + nf(cmf, 2, true) : "") + ". Kerzen und Geldquellen öffnen");
     svg("rect", {x, y: p.y, width: nw, height: p.h, rx: 4, fill: side === "L" ? "var(--lag)" : "var(--lead)"}, g);
     const cy = p.y + p.h / 2, tx = side === "L" ? x - 8 : x + nw + 8, an = side === "L" ? "end" : "start";
-    const t1 = svg("text", {x: tx, y: cy - 2, "text-anchor": an, class: "lbl"}, g); t1.innerHTML = '<tspan style="font-weight:700;fill:var(--text)">' + s.etf + "</tspan>" + (narrow ? "" : " " + esc(s.name));
+    const t1 = svg("text", {x: tx, y: cy - 2, "text-anchor": an, class: "lbl"}, g); t1.innerHTML = '<tspan style="font-weight:700;fill:var(--text)">' + s.etf + "</tspan>" + (s.rot.turn && s.rot.turn.status === "turn" ? '<tspan style="fill:var(--turn)"> ◆</tspan>' : "") + (narrow ? "" : " " + esc(s.name));
     T(tx, cy + 13, nf(100 * x_.v, 1, true) + " PP" + (narrow || cmf == null ? "" : " · Geldfluss " + nf(cmf, 2, true)), "sm", an);
     g.querySelectorAll("text").forEach(t => g.appendChild(t));
     const on = () => { ribbons.querySelectorAll(".rb").forEach(r => r.classList.toggle("dim", r.dataset.l !== s.etf && r.dataset.g !== s.etf)); };
@@ -148,7 +148,7 @@ function renderTable() {
     }).join("") + "</tbody>";
   el.querySelectorAll("tbody tr").forEach(tr => { const go = () => pickEtf(tr.dataset.etf, true); tr.addEventListener("click", go); tr.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }); });
 }
-function drawRotation() { drawFlow(); drawHeat(); renderTable(); renderDetail(); }
+function drawRotation() { drawFlow(); drawHeat(); renderTable(); renderDetail(); renderAlerts(); }
 
 // ---------------------------------------------------------------- one ETF: candles, against the S&P 500, and where its money comes from / goes to
 function pickEtf(etf, scroll) {
@@ -156,7 +156,7 @@ function pickEtf(etf, scroll) {
   drawFlow(); renderDetail();
   if (S.pick && scroll) $("#detail").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center"});
 }
-function candleSvg(c, n, W) {
+function candleSvg(c, n, W, turn) {
   const H = 190, pl = 6, pr = 44, pt = 8, pb = 20, ev = c.flatMap(x => [x.e50, x.e200]).filter(v => v != null), lo = Math.min(...c.map(x => x.l), ...ev), hi = Math.max(...c.map(x => x.h), ...ev), sp = (hi - lo) || 1;
   const y = v => pt + (H - pt - pb) * (1 - (v - lo) / sp), cw = (W - pl - pr) / c.length;
   let o = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Kerzenchart der letzten ' + c.length + ' Handelstage">';
@@ -164,6 +164,7 @@ function candleSvg(c, n, W) {
   for (let k = 0; k <= 3; k++) { const v = lo + sp * k / 3, yy = y(v); o += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + yy + '" y2="' + yy + '" stroke="var(--line)"/><text x="' + (W - pr + 4) + '" y="' + (yy + 4) + '" class="sm">' + nf(v, 2) + "</text>"; }
   const ema = (k, attrs) => { const pts = c.map((x, i) => x[k] == null ? null : (pl + cw * (i + .5)).toFixed(1) + "," + y(x[k]).toFixed(1)).filter(Boolean); return pts.length > 1 ? '<polyline fill="none" ' + attrs + ' points="' + pts.join(" ") + '"/>' : ""; };
   o += ema("e200", 'stroke="var(--ema200)" stroke-width="2.4"') + ema("e50", 'stroke="var(--ema50)" stroke-width="2" stroke-dasharray="5 4"');
+  if (turn && turn.level != null) { const yy = y(turn.level); o += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + yy + '" y2="' + yy + '" stroke="var(--turn)" stroke-width="2.2" stroke-linecap="round"/><text x="' + (pl + 2) + '" y="' + (yy - 5) + '" class="sm" style="fill:var(--turn);font-weight:700">Wendepunkt ' + nf(turn.level, 2) + "</text>"; }
   c.forEach((x, i) => {
     const up = x.c >= x.o, col = up ? "var(--lead)" : "var(--lag)", cx = pl + cw * (i + .5), bw = Math.max(2, cw * .62), top = y(Math.max(x.o, x.c)), bh = Math.max(1.5, Math.abs(y(x.o) - y(x.c)));
     o += '<g><title>' + x.d + "  O " + nf(x.o, 2) + "  H " + nf(x.h, 2) + "  L " + nf(x.l, 2) + "  S " + nf(x.c, 2) + '</title><line x1="' + cx + '" x2="' + cx + '" y1="' + y(x.h) + '" y2="' + y(x.l) + '" stroke="' + col + '" stroke-width="1.4"/><rect x="' + (cx - bw / 2) + '" y="' + top + '" width="' + bw + '" height="' + bh + '" rx="1.5" fill="' + col + '"/></g>';
@@ -184,6 +185,30 @@ function relSvg(r, n, W) {
   o += '<text x="' + (W - pr + 4) + '" y="' + (y(last.etf) + 4) + '" class="sm" style="fill:var(--text);font-weight:700">ETF</text><text x="' + (W - pr + 4) + '" y="' + (y(last.spy) + (Math.abs(y(last.etf) - y(last.spy)) < 12 ? (lead ? 14 : -6) : 4)) + '" class="sm">S&amp;P</text>';
   [0, Math.floor((r.length - 1) / 2), r.length - 1].forEach(i => o += '<text x="' + Math.min(Math.max(x(i), 22), W - pr - 10) + '" y="' + (H - 5) + '" text-anchor="middle" class="sm">' + r[i].d.slice(8) + "." + r[i].d.slice(5, 7) + ".</text>");
   return o + "</svg>";
+}
+const STAGE = {early: ["früh", "lead"], running: ["läuft schon", "weak"], late: ["schon gelaufen", "lag"]};
+const dm = d => d.slice(8) + "." + d.slice(5, 7) + ".";
+function turnLine(t) {
+  return "Tief " + nf(t.level, 2) + " am " + dm(t.date) + ", seitdem " + pct(t.bounce_pct) + " (" + nf(t.bounce_atr, 1) + " ATR)" + (t.rel_since != null ? ", " + nf(100 * t.rel_since, 1, true) + " PP gegen den S&P 500" : "");
+}
+function turnText(t) {
+  if (!t || !t.status) return '<p class="hint">' + (t && t.reason === "am Tief" ? "Der ETF steht gerade am Tief der letzten drei Wochen, eine Wende ist noch nicht zu sehen." : "Kein klarer Wendepunkt in den letzten drei Wochen: entweder gab es keinen deutlichen Rücksetzer, oder der Kurs ist noch nicht genug vom Tief weg.") + "</p>";
+  const st = STAGE[t.stage], strong = t.status === "turn";
+  return '<p><span class="chip ' + (strong ? "lead" : "weak") + '">' + (strong ? "Wende mit Volumen" : "erste Erholung") + '</span> <span class="chip ' + st[1] + '">' + st[0] + "</span> " + turnLine(t) + ".</p><p>"
+    + (strong ? "An den Steigetagen lief " + nf(t.updown, 1) + "-mal so viel Volumen wie an den Falltagen, und der ETF läuft dem S&amp;P 500 davon." : "Noch fehlt etwas: " + (t.vol_ok ? "" : "an den Steigetagen kommt noch nicht deutlich mehr Volumen als an den Falltagen. ") + (t.rel_since != null && t.rel_since <= 0 ? "Der ETF läuft dem S&amp;P 500 seit dem Tief noch hinterher." : ""))
+    + " Ein Stop unter dem Tief wäre " + nf(100 * t.stop_pct, 1) + " % vom Kurs entfernt."
+    + (t.stage === "late" ? " Das meiste der Bewegung ist schon gelaufen: für einen frühen Einstieg ist es vorbei." : t.stage === "early" ? " Der Abstand zum Tief ist noch klein: das ist die günstigste Phase, falls die Wende hält." : "") + "</p>"
+    + '<p class="hint">Wendepunkt = tiefstes Tief der letzten 15 Handelstage nach einem klaren Rücksetzer (mindestens 2,5 ATR vom Hoch davor). Das ist ein Hinweis zum Hinschauen, kein Kaufsignal.</p>';
+}
+function renderAlerts() {
+  const el = $("#alerts"); if (!el || !S.data) return;
+  const list = S.data.sectors.filter(s => s.rot.turn && s.rot.turn.status === "turn").sort((a, b) => ({early: 0, running: 1, late: 2}[a.rot.turn.stage] - {early: 0, running: 1, late: 2}[b.rot.turn.stage]) || b.rot.turn.rel_since - a.rot.turn.rel_since);
+  const mt = S.data.market && S.data.market.turn, mk = mt && mt.status ? "Der S&amp;P 500 selbst hat am " + dm(mt.date) + " gedreht (" + nf(mt.level, 2) + ", seitdem " + pct(mt.bounce_pct) + "). Die ETFs unten laufen seit ihrem Tief schneller als der Index." : "";
+  el.innerHTML = "<h2>Schau mal rein</h2>" + (mk ? '<p class="hint">' + mk + "</p>" : "")
+    + (list.length ? '<div class="al-list">' + list.map(s => { const t = s.rot.turn, st = STAGE[t.stage]; return '<button type="button" class="al" data-etf="' + s.etf + '"><span class="al-h"><b>' + s.etf + "</b> " + esc(s.name) + ' <span class="chip ' + st[1] + '">' + st[0] + "</span></span><span class=\"al-t\">" + esc(turnLine(t)) + ". Mehr Volumen an Steigetagen.</span></button>"; }).join("") + "</div>"
+      : '<p class="hint">Gerade hat kein ETF einen Wendepunkt mit Volumen, der zugleich dem S&amp;P 500 davonläuft.</p>')
+    + '<p class="hint">Kein Kaufsignal: Meine Tests haben gezeigt, dass solche Wenden keinen verlässlichen Vorteil gegenüber dem Zufall bringen. Es ist eine Erinnerung, wo ein Blick lohnt.</p>';
+  el.querySelectorAll(".al").forEach(b => b.addEventListener("click", () => pickEtf(b.dataset.etf, true)));
 }
 function extText(e) {
   if (!e || e.dist50 == null) return '<p class="hint">Zu wenig Kursverlauf für die EMAs.</p>';
@@ -213,9 +238,9 @@ function renderDetail() {
   el.hidden = false;
   el.innerHTML = '<div class="dt-head"><div><h3><b>' + s.etf + "</b> " + esc(s.name) + '</h3><p class="hint">Letzte ' + winName + ": " + '<b class="' + (r.now >= 0 ? "up" : "dn") + '">' + nf(100 * r.now, 1, true) + " PP</b> gegenüber dem S&amp;P 500 (ETF " + nf(100 * r.ret, 1, true) + " %, davor " + nf(100 * r.prev, 1, true) + " PP)"
     + (cm != null ? ", Geldfluss " + nf(cm, 2, true) : "") + '.</p></div><div class="dt-btns"><button type="button" class="btn" id="dt-stocks">Aktien ansehen</button><button type="button" class="btn ghost" id="dt-close" aria-label="Schließen">✕</button></div></div>'
-    + '<div class="dt-grid"><div><h4>Kerzen, letzte ' + c.length + " Tage</h4>" + candleSvg(c, n, W > 700 ? W / 2 - 12 : W) + '<p class="hint"><span class="lg e200"></span> 200er EMA <span class="lg e50"></span> 50er EMA (gestrichelt). Grün = Schluss über Eröffnung, das getönte Feld sind die gewählten ' + winName + '.</p></div>'
+    + '<div class="dt-grid"><div><h4>Kerzen, letzte ' + c.length + " Tage</h4>" + candleSvg(c, n, W > 700 ? W / 2 - 12 : W, s.rot.turn) + '<p class="hint"><span class="lg e200"></span> 200er EMA <span class="lg e50"></span> 50er EMA (gestrichelt) <span class="lg tn"></span> Wendepunkt. Grün = Schluss über Eröffnung, das getönte Feld sind die gewählten ' + winName + '.</p></div>'
     + "<div><h4>Im Verhältnis zum S&amp;P 500</h4>" + relSvg(rel, n, W > 700 ? W / 2 - 12 : W) + '<p class="hint">Beide starten bei 100. Die dicke Linie ist der ETF, die graue der S&amp;P 500. Liegt die dicke Linie darüber, läuft der ETF dem Index davon.</p></div></div>'
-    + "<h4>Wie weit ist er schon gelaufen?</h4>" + extText(s.rot.ext)
+    + "<h4>Wendepunkt</h4>" + turnText(s.rot.turn) + "<h4>Wie weit ist er schon gelaufen?</h4>" + extText(s.rot.ext)
     + "<h4>" + verb + "</h4><div class=\"pt-list\">" + p.list.map(x => '<div class="pt-row"><span><b>' + x.etf + "</b> " + esc(x.name) + '</span><span class="pt-bar"><i style="width:' + Math.round(x.share * 100) + '%;background:var(' + (p.isG ? "--lag" : "--lead") + ')"></i></span><span class="pt-v">' + Math.round(x.share * 100) + " % · " + nf(100 * x.v, 1, true) + " PP</span></div>").join("") + "</div>"
     + '<p class="hint">' + s.etf + " " + pw + " rechnerisch anteilig zu den ETFs auf der anderen Seite, im Verhältnis ihrer Mehr- oder Minderrendite gegen den S&amp;P 500. Das ist die Aufteilung der Bänder oben, keine gemessenen Einzelflüsse.</p>";
   $("#dt-stocks").addEventListener("click", () => selectEtf(s.etf, true));

@@ -166,6 +166,19 @@ class Momentum(unittest.TestCase):
         self.assertAlmostEqual(r["rel"][-1]["etf"], 100 * 1.01 ** 29, places=6)
         self.assertAlmostEqual(r["daily"][-1]["rel"], 0.01, places=9)
         self.assertEqual(r["daily"][-1]["date"], "d39")
+        # turning point: falls 40 days, then rises; low at bar 29 of 40, volume higher on the way up
+        n2 = 40
+        cc = [120 - i * 1.0 for i in range(30)] + [91 + (i + 1) * 1.2 for i in range(10)]
+        dd = ["d%d" % i for i in range(n2)]
+        vol = [1000] * 30 + [2000] * 10
+        tb = {"dates": dd, "o": cc, "c": cc, "h": [x + 1 for x in cc], "l": [x - 1 for x in cc], "v": vol}
+        flat = {"dates": dd, "c": [100.0] * n2, "h": [101.0] * n2, "l": [99.0] * n2, "v": [1000] * n2}
+        t = sectors.turn_state(tb, flat)
+        self.assertEqual(t["date"], "d29")
+        self.assertEqual(t["status"], "turn")
+        self.assertAlmostEqual(t["level"], 90.0)
+        self.assertTrue(t["rel_since"] > 0)
+        self.assertEqual(sectors.turn_state(dict(tb, c=[100.0] * n2, h=[101.0] * n2, l=[99.0] * n2), flat)["status"], None)  # no fall, no turn
         # a sector that turns: flat for the week before, +2 % a day in the last three days
         c = [100.0] * 37 + [102.0, 104.04, 106.1208]
         turn = dict(up, c=c)
