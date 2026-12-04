@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/rot.css">
 </head>
 <body>
-<a class="skip" href="#rank">Zur Rangliste springen</a>
+<a class="skip" href="#radar-title">Zum Radar springen</a>
 <div id="shell">
 <header class="top">
   <div class="brand"><svg viewBox="0 0 32 20" aria-hidden="true"><path d="M1 12c4-8 7-8 11 0s7 8 11 0 6-6 8-4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg><span>Gezeiten</span></div>
@@ -16,143 +16,82 @@
 </header>
 <main id="main">
   <section class="hero" aria-labelledby="headline">
-    <p class="kicker" id="kicker">Sektor-Rotation</p>
+    <p class="kicker" id="kicker">Sektor-Momentum</p>
     <h1 id="headline">Lade die elf Sektoren ...</h1>
     <p class="sub" id="subline"></p>
   </section>
 
+  <section class="card market" aria-labelledby="market-title">
+    <div class="card-head">
+      <h2 id="market-title">Marktlage: S&amp;P 500 und VIX</h2>
+      <p class="hint" id="market-sentence"></p>
+    </div>
+    <div id="market-tiles" class="tiles"><div class="skel"></div></div>
+    <details class="more">
+      <summary>Was der VIX ist und wie du ihn liest</summary>
+      <div class="more-body">
+        <p>Der VIX ist die Schwankung, die der Optionsmarkt für die nächsten 30 Tage erwartet, in Prozent pro Jahr. Er wird nicht aus der Vergangenheit gemessen, sondern aus den Preisen von Optionen auf den S&amp;P 500 abgelesen.</p>
+        <p><b>Warum Angstindex:</b> Wer Angst hat, kauft Verkaufsoptionen als Schutz. Die werden teurer, der VIX steigt. Er läuft deshalb meist gegen den Markt.</p>
+        <p><b>Die eine Zahl:</b> VIX geteilt durch 16 ist die typische Tagesbewegung des S&amp;P 500 in Prozent (16 ist die Wurzel aus 252 Handelstagen). Bei VIX 18 sind das etwa 1,1 % pro Tag, bei VIX 80 etwa 5 %. Geteilt durch 7,2 ergibt es die typische Woche, geteilt durch 3,5 den typischen Monat. Gemeint ist jeweils eine Standardabweichung, also etwa zwei Drittel aller Fälle.</p>
+        <p><b>Er schätzt meist zu hoch:</b> Der VIX liegt im Schnitt über der Schwankung, die dann wirklich eintrifft. Das ist die Prämie für die Versicherung. Aber in einer echten Krise springt er schnell weit nach oben (im März 2020 bis über 80).</p>
+        <p><b>Was du daraus machst:</b> Ein Stop, der enger liegt als zwei bis drei Tagesbewegungen, wird oft vom normalen Rauschen getroffen. Die Seite zeigt dir bei jeder Aktie und im Rechner, wie viele Tagesbewegungen dein Stop entfernt ist. Das ist eine Faustregel, kein Gesetz.</p>
+      </div>
+    </details>
+  </section>
+
   <section class="card radar" aria-labelledby="radar-title">
     <div class="card-head">
-      <h2 id="radar-title">Wende-Radar</h2>
-      <p class="hint">Wer war schwach und kommt jetzt von unten zurück, und folgt das Geld? Links der frühere Platz, rechts der Platz jetzt, jeweils in Prozentpunkten gegen den S&amp;P 500 (SPY). Je dicker der grüne Pfeil, desto mehr Plätze macht ein Sektor gut.</p>
+      <h2 id="radar-title">Wohin fließt das Geld?</h2>
+      <p class="hint">Links der frühere Platz, rechts der Platz jetzt, jeweils in Prozentpunkten gegen den S&amp;P 500. Je dicker der grüne Pfeil, desto mehr Plätze macht ein ETF gut. Ein Klick auf eine Zeile öffnet die Aktien dieses ETFs.</p>
     </div>
     <div class="radar-ctl">
       <div class="ctl-pair"><span class="ctl-l">Früher</span><div class="seg" id="seg-past" role="radiogroup" aria-label="Früherer Zeitraum"></div></div>
       <div class="ctl-pair"><span class="ctl-l">Jetzt</span><div class="seg" id="seg-now" role="radiogroup" aria-label="Aktueller Zeitraum"></div></div>
     </div>
-    <svg id="radar" role="group" aria-label="Wende-Radar der elf Sektoren"></svg>
-    <p class="readout" id="radar-readout">Tippe auf eine Zeile für die Details.</p>
-    <p class="hint">RSI: Der Punkt ist der heutige Wert, der hohle Kreis das Tief der letzten 30 Tage; ein Strich nach rechts heißt, der RSI kommt von unten zurück. Geldfluss: Chaikin Money Flow über 20 Tage aus Kurs und Volumen, rechts von der Mitte heißt Kaufdruck; der hohle Kreis zeigt den Wert vor 10 Tagen. ETF-Volumen ist nur ein Näherungswert für Geldzuflüsse, keine echte Fondsstatistik.</p>
+    <svg id="radar" role="group" aria-label="Momentum-Radar der elf Sektoren"></svg>
+    <p class="readout" id="radar-readout">Fahre über eine Zeile für die Details.</p>
+    <p class="hint"><b>Tempo:</b> Mehrrendite gegen den S&amp;P 500 pro Handelstag der letzten Woche in Prozentpunkten, der Pfeil zeigt, ob es schneller wird als im Monat davor. <b>Geldfluss:</b> Chaikin Money Flow über 20 Tage aus Kurs und Volumen gegen den S&amp;P 500, rechts von der Mitte heißt mehr Kaufdruck; der hohle Kreis ist der Wert vor 10 Tagen. <b>Breite:</b> Anteil der 40 größten Aktien über dem 50er und dem 200er EMA. <b>Momentum:</b> fünf Prüfpunkte, 4 oder 5 ist stark. ETF-Volumen ist nur ein Näherungswert für Geldzuflüsse.</p>
   </section>
 
-  <section class="mine" aria-labelledby="mine-title">
-    <div class="sect-head" style="margin-top:6px">
-      <h2 id="mine-title">Dein Setup: Sektor dreht hoch, dann Aktien am 200er</h2>
-      <p class="hint">Schritt 1: Das Momentum des Sektor-ETFs dreht nach oben (Schluss über dem 9er EMA, der 9er EMA steigt, 5 Tage im Plus, Linie gegen den S&amp;P 500 steigt). Der ETF darf dabei auch unter seinem 200er stehen. Schritt 2: In seinen 40 größten Werten eine Aktie, die <b>am 200er EMA</b> steht (4 % darunter bis 3 % darüber) und einen doppelten Boden, einen Hammer oder einen RSI-Rücklauf (war unter 20 oder 30, kommt wieder darüber) zeigt. Ein Vorschlag nach einer Regel, kein Rat und keine Prognose.</p>
+  <section class="card stocks" id="stocks" aria-labelledby="stocks-title">
+    <div class="card-head">
+      <h2 id="stocks-title">Aktien aus den stärksten ETFs</h2>
+      <p class="hint">Die 40 größten Werte des gewählten ETFs, sortiert danach, wie stark sie den ETF schlagen. Der Stop liegt unter dem 10-Tage-Tief, aber höchstens 3 ATR vom Kurs entfernt. Ziele und Chance-Risiko rechnet die Seite aus deinem Konto und deinem Risiko pro Trade. Das sind Zahlen aus Kerzen, keine Empfehlung.</p>
     </div>
-    <p class="hint" style="margin:0 0 8px">Sektoren mit Momentum nach oben:</p>
-    <div class="chips" id="mine-sectors" style="margin-bottom:10px"></div>
-    <label class="check"><input type="checkbox" id="mine-all"> auch Aktien aus Sektoren zeigen, deren Momentum nicht nach oben dreht</label>
-    <p class="hint" id="mine-progress"></p>
-    <div id="mine-list" class="ready-list"></div>
-  </section>
-
-  <section class="longs" aria-labelledby="longs-title">
-    <div class="sect-head" style="margin-top:6px">
-      <h2 id="longs-title">Long-Kandidaten am 200er mit Umkehrkerze</h2>
-      <p class="hint">Aus den 40 größten Werten jedes Sektors: Kurs am oder unter dem 200er EMA (von 12 % darunter bis 3 % darüber) und eine bullische Umkehrkerze auf Tagesbasis aus heute oder gestern: Marubozu (grün), Morning Star, Hammer oder Inside Bar. Evening Star, Hanging Man und ein roter Marubozu in diesen zwei Tagen schließen eine Aktie aus. Punkte: Muster (Morning Star und Marubozu 3, Hammer 2, Inside Bar 1) plus 1 für Volumen ab 1,3-fach, steigenden RSI zwischen 30 und 55 und einen Schluss über der Kerzenmitte. Ein Vorschlag nach einer Regel, kein Rat und keine Prognose.</p>
+    <div class="stk-ctl">
+      <div class="ctl-pair wide"><span class="ctl-l">ETF</span><div class="etf-chips" id="etf-chips" role="radiogroup" aria-label="Sektor-ETF"></div></div>
+      <div class="ctl-pair"><span class="ctl-l">Besser als der ETF auf</span><div class="seg" id="sort-seg" role="radiogroup" aria-label="Zeitraum der Sortierung"></div></div>
+      <label class="fld">Konto in Dollar<input id="k-account" type="number" inputmode="decimal" min="100" step="100" value="10000"></label>
+      <label class="fld">Risiko pro Trade in % des Kontos<input id="k-risk" type="number" inputmode="decimal" min="0.1" max="100" step="0.1" value="1"></label>
+      <label class="check wide"><input type="checkbox" id="k-ext"> auch schon stark gelaufene Werte zeigen (über +12 % in einer Woche oder über 12 % über dem 50er EMA)</label>
     </div>
-    <p class="hint" id="longs-progress"></p>
-    <div id="longs-list" class="ready-list"></div>
+    <p class="hint" id="stocks-progress"></p>
+    <div id="stock-list" class="stock-list"></div>
   </section>
 
   <section class="card calc" id="calc" aria-labelledby="calc-title">
     <div class="card-head">
-      <h2 id="calc-title">Trade-Rechner: was bringen vier, zehn oder zwanzig Trades?</h2>
-      <p class="hint">Mit den gemessenen Trefferquoten aus fünf Jahren Tageskerzen. Stell Konto, Risiko, Ziel und Stop ein und sieh, wie oft das Ziel erreicht wird und wo du nach mehreren Trades landest.</p>
+      <h2 id="calc-title">Chance-Risiko-Rechner: wie oft musst du treffen?</h2>
+      <p class="hint">Mit gemessenen Trefferquoten aus fünf Jahren Tageskerzen. Stell Ziel und Stop ein und sieh, wie oft das Ziel erreicht wird und wo du nach mehreren Trades landest. Konto und Risiko nimmt der Rechner von oben.</p>
     </div>
     <div class="calc-grid">
-      <label>Konto in Dollar<input id="c-account" type="number" inputmode="decimal" min="100" step="100" value="10000"></label>
-      <label>Risiko pro Trade in % des Kontos<input id="c-risk" type="number" inputmode="decimal" min="0.1" max="100" step="0.1" value="1.5"></label>
-      <label>Ziel pro Trade<select id="c-target"><option value="10">+10 %</option><option value="15" selected>+15 %</option><option value="20">+20 %</option></select></label>
-      <label>Stop pro Trade<select id="c-stop"><option value="5">&minus;5 %</option><option value="8" selected>&minus;8 %</option><option value="12">&minus;12 %</option></select></label>
-      <label>Quote aus der Messung für<select id="c-source"><option value="stocks_zufall">Aktien, beliebiger Einstieg</option><option value="stocks_muster">Aktien, Muster am 200er</option><option value="etf_zufall">Sektor-ETFs, beliebiger Einstieg</option><option value="own">Eigene Quoten</option></select></label>
-      <label>Anzahl Trades hintereinander<select id="c-trades"><option value="4">4</option><option value="10" selected>10</option><option value="20">20</option><option value="50">50</option></select></label>
-      <label>Einsatz<select id="c-size"><option value="risk">nach Risiko (Stop kostet das Risiko)</option><option value="all">jedes Mal das ganze Konto</option></select></label>
-      <label>Wunschziel am Ende in %<input id="c-wish" type="number" inputmode="decimal" min="1" step="5" value="80"></label>
+      <label class="fld">Ziel pro Trade<select id="c-target"><option value="10">+10 %</option><option value="15" selected>+15 %</option><option value="20">+20 %</option></select></label>
+      <label class="fld">Stop pro Trade<select id="c-stop"><option value="5">&minus;5 %</option><option value="8" selected>&minus;8 %</option><option value="12">&minus;12 %</option></select></label>
+      <label class="fld">Quote aus der Messung für<select id="c-source"><option value="stocks_zufall">Aktien, beliebiger Einstieg</option><option value="etf_zufall">Sektor-ETFs, beliebiger Einstieg</option><option value="own">Eigene Quoten</option></select></label>
+      <label class="fld">Anzahl Trades hintereinander<select id="c-trades"><option value="4">4</option><option value="10" selected>10</option><option value="20">20</option><option value="50">50</option></select></label>
+      <label class="fld">Einsatz<select id="c-size"><option value="risk">nach Risiko (Stop kostet das Risiko)</option><option value="all">jedes Mal das ganze Konto</option></select></label>
+      <label class="fld">Wunschziel am Ende in %<input id="c-wish" type="number" inputmode="decimal" min="1" step="5" value="30"></label>
       <div class="own" id="c-own" hidden>
-        <label>Eigene Quote Ziel in %<input id="c-pt" type="number" inputmode="decimal" min="0" max="100" step="1" value="40"></label>
-        <label>Eigene Quote Stop in %<input id="c-ps" type="number" inputmode="decimal" min="0" max="100" step="1" value="50"></label>
+        <label class="fld">Eigene Quote Ziel in %<input id="c-pt" type="number" inputmode="decimal" min="0" max="100" step="1" value="40"></label>
+        <label class="fld">Eigene Quote Stop in %<input id="c-ps" type="number" inputmode="decimal" min="0" max="100" step="1" value="50"></label>
       </div>
     </div>
     <div id="calc-out" class="calc-out" aria-live="polite"><div class="skel"></div></div>
   </section>
 
-  <section class="pick" aria-labelledby="pick-title">
-    <div class="sect-head" style="margin-top:6px">
-      <h2 id="pick-title">Heute zur Auswahl</h2>
-      <p class="hint">Sektoren, die alle Prüfpunkte erfüllen, und dort die Einzelwerte, die ihren ETF gerade schlagen. Eine Rangliste nach Regel, kein Rat und keine Prognose.</p>
-    </div>
-    <div id="pick-list" class="ready-list"></div>
-  </section>
-
-  <section class="stage" style="margin-top:34px">
-    <div class="card map-card">
-      <div class="card-head">
-        <h2>Rotation</h2>
-        <p class="weeknow" id="wk-text" aria-hidden="true"></p>
-        <p class="hint" id="map-hint">Relative Stärke gegen SPY und ihr Momentum, Woche für Woche (3-Wochen-Mittel).</p>
-      </div>
-      <svg id="map" viewBox="0 0 720 540" role="group" aria-label="Rotationskarte der elf Sektoren"></svg>
-      <p class="readout" id="readout" aria-live="off">Wähle einen Sektor.</p>
-    </div>
-
-    <div class="card rank-card" id="rank-card">
-      <div class="card-head">
-        <h2 id="rank-title">Rangliste</h2>
-        <p class="hint" id="rank-sub"></p>
-        <div class="seg" role="radiogroup" aria-label="Zeitraum der Rangliste" id="periods" style="margin-top:10px"></div>
-      </div>
-      <ol id="rank" class="rank" aria-labelledby="rank-title"></ol>
-    </div>
-  </section>
-
-  <section class="ready" aria-labelledby="ready-title">
-    <div class="sect-head">
-      <h2 id="ready-title">Kaufbereit nach Regel</h2>
-      <p class="hint">Sechs Prüfpunkte, alle gegen SPY gemessen. Ein Vorschlag nach einer Regel, kein Rat und keine Prognose.</p>
-    </div>
-    <div id="ready-list" class="ready-list"></div>
-  </section>
-
-  <section class="proof" aria-labelledby="proof-title">
-    <div class="sect-head">
-      <h2 id="proof-title">Hat die Regel funktioniert?</h2>
-      <p class="hint">Dieselben Prüfpunkte, Tag für Tag auf vier Jahren Schlusskursen durchgespielt, ohne in die Zukunft zu schauen.</p>
-    </div>
-    <div class="proof-actions">
-      <button class="btn" id="proof-strong" type="button">Test starten</button>
-      <button class="btn ghost" id="proof-mid" type="button">auch mittlere Signale</button>
-    </div>
-    <div id="proof-out" class="proof-out"></div>
-  </section>
-
-  <footer class="foot">Kein Finanzrat. Die Auswertung zeigt, was eine Regel getan hat, nicht, was sie tun wird. Quellen: Yahoo Finance (Kurse), State Street (Holdings).</footer>
+  <footer class="foot">Kein Finanzrat. Die Zahlen zeigen, was war, nicht, was kommt. Quellen: Yahoo Finance (Kurse, VIX), State Street (Holdings).</footer>
 </main>
 </div>
-
-<nav class="dock glass" id="dock" aria-label="Zeitachse und Zeitraum">
-  <button class="icon-btn" id="play" type="button" aria-label="Rotation abspielen">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-ico" d="M8 5v14l11-7z" fill="currentColor"/></svg>
-  </button>
-  <button class="step-btn" id="prev" type="button" aria-label="Eine Woche zurück"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-  <button class="step-btn" id="next" type="button" aria-label="Eine Woche vor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-  <div class="scrub">
-    <label for="weeks" class="sr">Woche</label>
-    <input id="weeks" type="range" min="0" max="25" step="1" value="25">
-    <output id="week-label" for="weeks"></output>
-  </div>
-  <div class="seg" role="radiogroup" aria-label="Abspielgeschwindigkeit" id="speed"></div>
-</nav>
-
-<div class="scrim" id="scrim" hidden></div>
-<aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden tabindex="-1">
-  <div class="sheet-grab" aria-hidden="true"></div>
-  <button class="close" id="sheet-close" type="button" aria-label="Schließen">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg>
-  </button>
-  <div id="sheet-body"></div>
-</aside>
 <script src="/rot.js"></script>
 </body>
 </html>

@@ -73,56 +73,29 @@ or in the `SEC_USER_AGENT` environment variable.
 | `/trader-analyst` | Earnings Analyst | Reads earnings reports and sums up what changed. |
 | `/trader-pelosi` | Pelosi Tracker | Reads Congress's stock-trade disclosures the minute they are filed. |
 
-## The app: backtest and paper trading
+## Gezeiten: sector momentum, money flow and the VIX
 
-`trader-app/` is a local web app on top of the same tools. Standard library
-only, bound to 127.0.0.1, paper trading only: there is no broker code in it.
-
-```bash
-python3 trader-app/server.py --open        # http://127.0.0.1:8765
-```
-
-On a Mac you can double-click `Gezeiten.command` instead (it pulls the latest code and opens the browser).
-
-To check whether the rules have an edge, run `python3 trader-app/research.py result.json` (about 4 minutes; `python3 trader-app/research.py etf result.json` and `... trend result.json` test the sector ETFs themselves (comeback rule and trend rule) on 10 years, , `... momentum result.json` compares slow monthly sector momentum with holding SPY, , `... target result.json` measures how often a trade reaches +10, +15 or +20 percent before its stop, and `... user result.json` tests the two-step setup (sector momentum turns up, then double bottom, hammer or RSI rebound at the 200 EMA)): it replays the 200 EMA candle rule on 5 years of daily candles for about 360 stocks and compares it with a no-pattern baseline.
-
-The start page is **Gezeiten**, a read-only view of the sector rotation: an animated
-rotation map of the eleven sector ETFs (press play to replay the last half year), a
-ranking by period, the buy-ready ETFs with an entry and exit plan, and a four-year test
-of the rule. Click a sector for its checks and its single stocks. Backtest, parameter
-comparison, time machine and paper account live at `/trader`.
-
-- **Backtest**: the opening-range breakout over the last 60 sessions of one or
-  many tickers. Long, short or both; stop at the range midpoint, the far side
-  or a percent; target in R; entry window and flat-by time. Costs are in:
-  slippage, commission, gap fills through the stop, and entry at the signal
-  close or the next open. You get the win rate, average R before and after
-  costs, profit factor, drawdown, the equity curve and every trade.
-- **Parameter comparison**: stop rule by target R on the same data, with a
-  warning that the best cell is partly luck.
-- **Sector rotation**: the eleven Select Sector SPDR ETFs against SPY: performance
-  by period, a simplified relative rotation graph, distance to the 200 EMA, the pace
-  (excess return per day) and whether it is speeding up. Click a sector and it loads
-  State Street's daily holdings and ranks the biggest 40 by a transparent turnaround
-  score (back at the 200 EMA, reclaim, bounce). The score is this app's own rule.
-- **Time Machine**: the 10,000 replays and the real history, with the fan chart.
-- **Paper account**: a bracket order (entry, stop, target, flat-by) checked
-  against your limits like `/trader-risk`, shown as a ticket, and sent only
-  after you type yes. It lives in `trader/paper.json` and fills from the
-  5-minute bars. It picks up `trader/plan.json` and `trader/orders.json` if the
-  skills wrote them.
-- **Alpaca paper account** (optional): set your paper keys, then pick "alpaca"
-  in the order form. The order still has to pass the checks and your typed yes,
-  and then goes as a day bracket order to `paper-api.alpaca.markets`. That
-  address is fixed in the code, so live keys and live endpoints cannot be used.
-  Free cash and the day's P&L come from Alpaca, capped by your budget. Positions
-  are closed at your flat-by time while the app runs (`--no-auto-flat` turns that off).
+`trader-app/` is a small local web app next to the skills. Standard library only, bound to 127.0.0.1,
+read-only: it reads Yahoo (daily candles, the VIX) and State Street (the ETF holdings) and shows numbers.
+Nothing in it can trade.
 
 ```bash
-export ALPACA_KEY_ID=...        # Paper keys only, set on your own machine, never in a chat
-export ALPACA_SECRET_KEY=...
-python3 trader-app/server.py --open
+python3 trader-app/server.py --open        # http://127.0.0.1:8765, or double-click Gezeiten.command on a Mac
 ```
+
+- **Marktlage:** S&P 500 against its 200 EMA, the VIX with its level and history, the expected move of a day, a week
+  and a month (VIX divided by 16, 7.2 and 3.5), the VIX against the volatility that was actually realised, and
+  whether the money sits in offensive or defensive sectors.
+- **Wohin fließt das Geld:** the eleven sector ETFs against the S&P 500: earlier rank against rank now (thick arrows for the
+  ones that gain places), pace per day, money flow (Chaikin) against the index, breadth (share of the 40 biggest holdings
+  over their 50 and 200 EMA) and five momentum checks.
+- **Aktien aus den stärksten ETFs:** the biggest holdings of a chosen ETF, ranked by how strongly they beat it, with a
+  stop (10-day low, at most 3 ATR away), targets in R and the share count for your account and risk.
+- **Chance-Risiko-Rechner:** measured hit rates for +10/+15/+20 % targets against -5/-8/-12 % stops, simulated over several trades.
+  The rates come from five years of daily candles in a bull market with today's biggest holdings: more likely too good than too bad.
+
+`python3 trader-app/snapshot.py OUT_DIR` writes the data files the hosted copy of the page reads. The earlier
+backtest, paper-trading and research tools live in the git history (commit `cb01e1f`).
 
 ## How to use it
 
