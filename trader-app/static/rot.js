@@ -13,10 +13,9 @@ const dayY = d => new Date(d + "T12:00:00").toLocaleDateString("de-DE", {day: "n
 const num = id => Math.max(0, parseFloat(String($("#" + id).value).replace(",", ".")) || 0);
 const api = async (p) => { const r = await fetch(p), j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j; };
 
-const WIN_PAST = [["rel20", "1 Monat"], ["rel60", "3 Monate"], ["rel120", "6 Monate"]];
-const WIN_NOW = [["rel5", "1 Woche"], ["rel10", "2 Wochen"], ["rel20", "1 Monat"]];
+const WINS = [["3", "3 Tage"], ["5", "1 Woche"], ["10", "2 Wochen"]];
 const SORTS = [["rel5", "1 Woche"], ["rel20", "1 Monat"], ["rel60", "3 Monate"]];
-const S = {data: null, past: "rel60", now: "rel5", sel: null, sortKey: "rel20", cache: {}, loaded: {}, breadth: {}, odds: null};
+const S = {data: null, win: "5", sel: null, sortKey: "rel20", cache: {}, loaded: {}, breadth: {}, odds: null};
 
 function seg(box, items, cur, pick) {
   box.innerHTML = "";
@@ -27,18 +26,19 @@ function seg(box, items, cur, pick) {
     box.appendChild(b);
   });
 }
-const order = () => S.data.sectors.slice().sort((a, b) => b.mom.score - a.mom.score || b.rel20 - a.rel20);
+const order = () => S.data.sectors.slice().sort((a, b) => R(b).now - R(a).now);
 const sectorData = etf => S.cache[etf] || (S.cache[etf] = api("/api/sector?etf=" + etf + "&universe=40").catch(e => { delete S.cache[etf]; throw e; }));
 
 // ---------------------------------------------------------------- headline and market
 function headline() {
-  const ss = order(), top = ss[0], m = S.data.market, v = m.vix, spy = m.spy;
-  const inflow = S.data.sectors.filter(s => s.rel5 > 0 && s.flow.cmf_rel > 0).sort((a, b) => b.rel5 - a.rel5).slice(0, 3).map(s => s.etf);
-  $("#headline").textContent = top.name + " (" + top.etf + ") hat das beste Momentum";
-  $("#subline").textContent = top.mom.score + " von 5 Momentum-Punkten, " + nf(100 * top.rel20, 1, true) + " PP gegen den S&P 500 auf einem Monat. "
-    + (inflow.length ? "Geld fließt zurzeit vor allem in " + inflow.join(", ") + " (vorn gegen den S&P 500 und mehr Kaufdruck). " : "Zurzeit zeigt kein ETF zugleich Vorsprung und Kaufdruck. ")
-    + (m.risk ? "Offensive und defensive Sektoren: " + m.risk.label + "." : "");
-  $("#kicker").textContent = "S&P 500 " + pct(spy.dist200) + " zum 200er" + (v ? " · VIX " + nf(v.close, 1) + " (" + v.level + ")" : "");
+  const rows = S.data.sectors.map(s => ({s, v: R(s).now})).sort((a, b) => b.v - a.v), m = S.data.market, v = m.vix, spy = m.spy, win = WINS.find(w => w[0] === S.win)[1];
+  const gain = rows.filter(x => x.v > 0).slice(0, 2), lose = rows.filter(x => x.v < 0).slice(-2).reverse();
+  const nm = arr => arr.map(x => x.s.name).join(" und ");
+  $("#headline").textContent = gain.length && lose.length ? "Das Geld geht aus " + nm(lose) + " in " + nm(gain) : "Zurzeit keine klare Rotation";
+  const gO = gain.filter(x => OFFENSIVE.includes(x.s.etf)).length, lD = lose.filter(x => DEFENSIVE.includes(x.s.etf)).length, gD = gain.filter(x => DEFENSIVE.includes(x.s.etf)).length, lO = lose.filter(x => OFFENSIVE.includes(x.s.etf)).length;
+  const kind = gO && lD && gO + lD >= 3 ? "Das ist eine Bewegung von defensiven in offensive Sektoren (Risk-on)." : gD && lO && gD + lO >= 3 ? "Das ist eine Bewegung von offensiven in defensive Sektoren (Risk-off)." : "Die Bewegung ist gemischt, kein klares Risk-on oder Risk-off.";
+  $("#subline").textContent = gain.length && lose.length ? "In den letzten " + win + " lagen " + gain.map(x => x.s.etf + " " + nf(100 * x.v, 1, true) + " PP").join(" und ") + " vor dem S&P 500, " + lose.map(x => x.s.etf + " " + nf(100 * x.v, 1, true) + " PP").join(" und ") + " dahinter. " + kind : "";
+  $("#kicker").textContent = "S&P 500 " + pct(spy.dist200) + " zum 200er" + (v ? " \u00B7 VIX " + nf(v.close, 1) + " (" + v.level + ")" : "");
   $("#asof").textContent = "Kurse vom " + dayY(S.data.asof) + ", abgerufen " + new Date(S.data.fetched).toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"}) + " Uhr";
 }
 function vixSpark(v) {
@@ -61,87 +61,92 @@ function renderMarket() {
   $("#market-sentence").textContent = v ? "Der S&P 500 steht " + pct(spy.dist200) + " vom 200er EMA, der VIX bei " + nf(v.close, 1) + " (" + v.level + "). Ein typischer Tag bewegt ihn um ±" + nf(v.daily, 1) + " %. Faustregel: Ein Stop, der enger liegt als zwei Tagesbewegungen (" + nf(2 * v.daily, 1) + " %), wird oft vom normalen Rauschen getroffen." : "Der VIX liegt gerade nicht vor.";
 }
 
-// ---------------------------------------------------------------- radar
-const ranksBy = key => { const o = S.data.sectors.slice().sort((a, b) => (b[key] || 0) - (a[key] || 0)), m = {}; o.forEach((s, i) => m[s.etf] = i); return m; };
-let radarTimer = 0;
-function drawRadarSoon() { clearTimeout(radarTimer); radarTimer = setTimeout(drawRadar, 150); }
-function drawRadar() {
-  const el = $("#radar"); if (!el || !S.data) return;
+// ---------------------------------------------------------------- rotation: from where to where does the money go
+const R = (s, n) => s.rot.windows[n || S.win];
+const OFFENSIVE = ["XLK", "XLY", "XLC", "XLF", "XLI", "XLB", "XLE"], DEFENSIVE = ["XLP", "XLU", "XLV", "XLRE"];
+let tableTimer = 0;
+function refreshTableSoon() { clearTimeout(tableTimer); tableTimer = setTimeout(renderTable, 150); }
+function drawFlow() {
+  const el = $("#flow"); if (!el || !S.data) return;
   el.innerHTML = "";
-  const ss = S.data.sectors, N = ss.length, RH = 46, v = S.data.market.vix;
-  const Wr = Math.max(300, Math.round(el.parentNode.clientWidth - 40)), full = Wr >= 900, H0 = full ? 58 : 46, Hr = H0 + N * RH + 8;
-  el.setAttribute("viewBox", "0 0 " + Wr + " " + Hr);
-  const L = full ? 150 : 92, slope = full ? Math.min(240, Math.round(Wr * .2)) : Math.max(60, Wr - L - 20 - 130);
-  const xs = L + 10, xe = xs + slope, xN = xe + 10, xT = xN + 150, tW = 120, xF = xT + tW + 24, fW = 110, xB = xF + fW + 24, bW = 110, xM = xB + bW + 22;
-  const rp = ranksBy(S.past), rn = ranksBy(S.now), yP = s => H0 + rp[s.etf] * RH + RH / 2, yN = s => H0 + rn[s.etf] * RH + RH / 2;
-  const pastName = WIN_PAST.find(w => w[0] === S.past)[1], nowName = WIN_NOW.find(w => w[0] === S.now)[1];
+  const rows = S.data.sectors.map(s => ({s, v: R(s).now})), L = rows.filter(x => x.v < 0).sort((a, b) => a.v - b.v), G = rows.filter(x => x.v >= 0).sort((a, b) => b.v - a.v);
+  const winName = WINS.find(w => w[0] === S.win)[1];
+  if (!L.length || !G.length) { el.setAttribute("viewBox", "0 0 300 60"); const t = svg("text", {x: 150, y: 34, "text-anchor": "middle"}, el); t.style.fill = "var(--muted)"; t.textContent = "In diesem Zeitraum liegen alle ETFs auf einer Seite des S&P 500."; return; }
+  const W = Math.max(300, Math.round(el.parentNode.clientWidth - 40)), narrow = W < 600, lw = narrow ? 96 : 200, nw = 14, gap = 8, hmin = 28, avail = 300, y0 = 30;
+  const sumL = L.reduce((a, x) => a - x.v, 0), sumG = G.reduce((a, x) => a + x.v, 0);
+  const hts = (arr, sum) => arr.map(x => Math.max(hmin, avail * Math.abs(x.v) / sum));
+  const hL = hts(L, sumL), hG = hts(G, sumG);
+  const place = (arr, h) => { let y = y0; return arr.map((x, i) => { const o = {y, h: h[i]}; y += h[i] + gap; return o; }); };
+  const pL = place(L, hL), pG = place(G, hG), totalH = y0 + Math.max(pL[pL.length - 1].y + pL[pL.length - 1].h, pG[pG.length - 1].y + pG[pG.length - 1].h) - y0 + 14;
+  el.setAttribute("viewBox", "0 0 " + W + " " + totalH);
+  const xL = lw, xG = W - lw - nw, xm = (xL + nw + xG) / 2;
+  const defs = svg("defs", {}, el), grad = svg("linearGradient", {id: "fg", x1: 0, x2: 1, y1: 0, y2: 0}, defs);
+  svg("stop", {offset: "0%", "stop-color": "var(--lag)"}, grad); svg("stop", {offset: "100%", "stop-color": "var(--lead)"}, grad);
   const T = (x, y, txt, cls, anchor) => { const t = svg("text", {x, y, class: cls || "", "text-anchor": anchor || "start"}, el); t.textContent = txt; return t; };
-  T(L, 18, "FRÜHER", "rd-h", "end"); T(L, 34, full ? pastName + " vs. SPY" : pastName, "sm", "end");
-  T(xN, 18, "JETZT", "rd-h"); T(xN, 34, full ? nowName + " vs. SPY" : nowName, "sm");
-  if (full) {
-    T(xT, 18, "TEMPO", "rd-h"); T(xT, 34, "PP pro Tag", "sm");
-    T(xF, 18, "GELDFLUSS", "rd-h"); T(xF, 34, "CMF, Volumen", "sm");
-    T(xB, 18, "BREITE", "rd-h"); T(xB, 34, "50er / 200er EMA", "sm");
-    T(xM, 18, "MOMENTUM", "rd-h"); T(xM, 34, "von 5 Punkten", "sm");
-  }
-  const drawn = ss.slice().sort((a, b) => ((b.mom.score >= 4) - (a.mom.score >= 4)) || ((rp[a.etf] - rn[a.etf]) - (rp[b.etf] - rn[b.etf])));   // strong ones are drawn last, on top
-  drawn.forEach(s => {
-    const yp = yP(s), yn = yN(s), climb = rp[s.etf] - rn[s.etf], hl = s.mom.score >= 4, up = climb >= 3, down = climb <= -3;
-    const w = up ? Math.min(18, 3 + 1.5 * climb) : down ? Math.min(6, 2 + .6 * -climb) : 2, col = up ? "var(--lead)" : down ? "var(--lag)" : "var(--muted)";
-    const g = svg("g", {class: "rd", tabindex: 0, role: "button", "data-etf": s.etf}, el);
-    g.setAttribute("aria-label", s.etf + " " + s.name + ", früher Platz " + (rp[s.etf] + 1) + ", jetzt Platz " + (rn[s.etf] + 1) + ", " + (climb > 0 ? climb + " Plätze gutgemacht" : climb < 0 ? -climb + " Plätze verloren" : "Platz gehalten") + ", Momentum " + s.mom.score + " von 5. Aktien öffnen");
-    svg("rect", {class: "hit", x: 0, y: yn - RH / 2, width: Wr, height: RH, rx: 10}, g);
-    svg("rect", {class: "hit", x: 0, y: yp - RH / 2, width: L + 6, height: RH, rx: 10}, g);
-    const d = "M" + xs + " " + yp + " C" + (xs + slope * .5) + " " + yp + ", " + (xe - 12 - slope * .5) + " " + yn + ", " + (xe - 12) + " " + yn;
-    const lineG = svg("g", {class: hl ? "hl" : "", opacity: hl ? 1 : up ? .55 : .35}, g);
-    svg("path", {d, fill: "none", stroke: col, "stroke-width": w, "stroke-linecap": "round"}, lineG);
-    const hw = Math.max(5, w * .75);
-    svg("polygon", {points: (xe - 15) + "," + (yn - hw) + " " + xe + "," + yn + " " + (xe - 15) + "," + (yn + hw), fill: col}, lineG);
-    if (up) svg("path", {d, class: "flow"}, lineG);
-    T(L, yp + 4, "", "lbl", "end").innerHTML = '<tspan style="font-weight:700;fill:var(--text)">' + s.etf + "</tspan> " + nf(100 * s[S.past], 1, true);
-    T(xN, yn + 4, "", "lbl").innerHTML = '<tspan style="font-weight:700;fill:var(--text)">' + s.etf + "</tspan> " + nf(100 * s[S.now], 1, true) + (climb !== 0 ? "  " + (climb > 0 ? "▲" : "▼") + Math.abs(climb) : "");
-    if (!full) T(xN, yn + 18, "Momentum " + s.mom.score + "/5", "sm");
-    if (full) {
-      const cy = yn + 8, f = s.flow;
-      const tr = x => xT + tW * (Math.max(-1, Math.min(1, x)) + 1) / 2, z = tr(0);
-      T(xT, yn - 5, nf(s.pace5, 2, true) + " " + (s.accel > 0 ? "▲" : "▼") + (s.accel > 0 ? " schneller" : " langsamer"), "sm");
-      svg("rect", {x: xT, y: cy - 3, width: tW, height: 6, rx: 3, fill: "var(--surface2)"}, g);
-      svg("line", {x1: z, x2: z, y1: cy - 7, y2: cy + 7, stroke: "var(--muted)", "stroke-width": 1}, g);
-      svg("rect", {x: Math.min(z, tr(s.pace5)), y: cy - 4, width: Math.max(2, Math.abs(tr(s.pace5) - z)), height: 8, rx: 3, fill: s.pace5 >= 0 ? "var(--lead)" : "var(--lag)"}, g);
-      const cx = x => xF + fW * (Math.max(-.3, Math.min(.3, x)) + .3) / .6, zf = cx(0);
-      T(xF, yn - 5, f.cmf_rel != null ? nf(f.cmf_rel, 2, true) + "  ·  Vol ×" + nf(f.vol_rel, 2) : "-", "sm");
-      svg("rect", {x: xF, y: cy - 3, width: fW, height: 6, rx: 3, fill: "var(--surface2)"}, g);
-      svg("line", {x1: zf, x2: zf, y1: cy - 7, y2: cy + 7, stroke: "var(--muted)", "stroke-width": 1}, g);
-      if (f.cmf_rel != null) {
-        const x1 = cx(f.cmf_rel);
-        svg("rect", {x: Math.min(zf, x1), y: cy - 4, width: Math.max(2, Math.abs(x1 - zf)), height: 8, rx: 3, fill: f.cmf_rel >= 0 ? "var(--lead)" : "var(--lag)"}, g);
-        if (f.cmf_rel10 != null) { svg("line", {x1: cx(f.cmf_rel10), x2: x1, y1: cy, y2: cy, stroke: "var(--text)", "stroke-width": 1, "stroke-dasharray": "2 2"}, g); svg("circle", {cx: cx(f.cmf_rel10), cy, r: 3.2, fill: "var(--surface)", stroke: "var(--text)", "stroke-width": 1.4}, g); }
-      }
-      const br = S.breadth[s.etf];
-      T(xB, yn - 5, br ? Math.round(br.pct50 * 100) + " %  /  " + Math.round(br.pct200 * 100) + " %" : "lädt ...", "sm");
-      svg("rect", {x: xB, y: cy - 3, width: bW, height: 6, rx: 3, fill: "var(--surface2)"}, g);
-      if (br) { svg("rect", {x: xB, y: cy - 3, width: bW * br.pct50, height: 6, rx: 3, fill: br.pct50 >= .5 ? "var(--lead)" : "var(--lag)"}, g); svg("line", {x1: xB + bW / 2, x2: xB + bW / 2, y1: cy - 7, y2: cy + 7, stroke: "var(--muted)", "stroke-width": 1}, g); }
-      const sc = s.mom.score;
-      if (sc >= 4) svg("rect", {x: xM, y: yn - 12, width: 86, height: 24, rx: 12, fill: "var(--lead)"}, g);
-      else if (sc === 3) svg("rect", {x: xM + 1, y: yn - 11, width: 84, height: 22, rx: 11, fill: "none", stroke: "var(--weak)", "stroke-width": 1.6}, g);
-      const bt = T(xM + 43, yn + 4, sc + " von 5 · " + s.mom.label, "badge-t", "middle"); bt.setAttribute("fill", sc >= 4 ? "var(--on-q)" : "var(--text)"); bt.style.fontSize = "11px";
-    }
-    const show = () => { el.querySelectorAll(".rd").forEach(x => x.classList.toggle("dim", x !== g)); radarInfo(s, rp, rn); };
-    const hide = () => { el.querySelectorAll(".rd").forEach(x => x.classList.remove("dim")); $("#radar-readout").textContent = "Fahre über eine Zeile für die Details."; };
-    g.addEventListener("pointerenter", show); g.addEventListener("pointerleave", hide); g.addEventListener("focus", show); g.addEventListener("blur", hide);
+  T(xL + nw, 16, "GEHT RAUS", "rd-h", "end").style.fill = "var(--lag)"; T(xG, 16, "GEHT REIN", "rd-h", "start").style.fill = "var(--lead)";
+  if (W > 560) T(W / 2, 16, "letzte " + winName + " gegen den S&P 500", "sm", "middle");
+  const offL = pL.map(() => 0), offG = pG.map(() => 0), ribbons = svg("g", {}, el), nodes = svg("g", {}, el);
+  L.forEach((l, i) => G.forEach((g, j) => {
+    const shG = g.v / sumG, shL = -l.v / sumL, tl = hL[i] * shG, tr = hG[j] * shL;
+    const yl = pL[i].y + offL[i], yr = pG[j].y + offG[j]; offL[i] += tl; offG[j] += tr;
+    const x1 = xL + nw, x2 = xG, d = "M" + x1 + " " + yl + " C" + xm + " " + yl + "," + xm + " " + yr + "," + x2 + " " + yr + " L" + x2 + " " + (yr + tr) + " C" + xm + " " + (yr + tr) + "," + xm + " " + (yl + tl) + "," + x1 + " " + (yl + tl) + " Z";
+    svg("path", {d, fill: "url(#fg)", opacity: .38, class: "rb", "data-l": l.s.etf, "data-g": g.s.etf}, ribbons);
+  }));
+  const node = (x, p, x_, side) => {
+    const s = x_.s, r = R(s), cmf = r.cmf_rel, g = svg("g", {class: "nd", tabindex: 0, role: "button", "data-etf": s.etf}, nodes);
+    g.setAttribute("aria-label", s.etf + " " + s.name + ", " + nf(100 * x_.v, 1, true) + " Prozentpunkte gegen den S&P 500 in den letzten " + winName + (cmf != null ? ", Geldfluss " + nf(cmf, 2, true) : "") + ". Aktien öffnen");
+    svg("rect", {x, y: p.y, width: nw, height: p.h, rx: 4, fill: side === "L" ? "var(--lag)" : "var(--lead)"}, g);
+    const cy = p.y + p.h / 2, tx = side === "L" ? x - 8 : x + nw + 8, an = side === "L" ? "end" : "start";
+    const t1 = svg("text", {x: tx, y: cy - 2, "text-anchor": an, class: "lbl"}, g); t1.innerHTML = '<tspan style="font-weight:700;fill:var(--text)">' + s.etf + "</tspan>" + (narrow ? "" : " " + esc(s.name));
+    T(tx, cy + 13, nf(100 * x_.v, 1, true) + " PP" + (narrow || cmf == null ? "" : " · Geldfluss " + nf(cmf, 2, true)), "sm", an);
+    g.querySelectorAll("text").forEach(t => g.appendChild(t));
+    const on = () => { ribbons.querySelectorAll(".rb").forEach(r => r.classList.toggle("dim", r.dataset.l !== s.etf && r.dataset.g !== s.etf)); };
+    const off = () => ribbons.querySelectorAll(".rb").forEach(r => r.classList.remove("dim"));
+    g.addEventListener("pointerenter", on); g.addEventListener("pointerleave", off); g.addEventListener("focus", on); g.addEventListener("blur", off);
     g.addEventListener("click", () => selectEtf(s.etf, true));
     g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectEtf(s.etf, true); } });
+  };
+  L.forEach((x, i) => node(xL, pL[i], x, "L")); G.forEach((x, j) => node(xG, pG[j], x, "G"));
+}
+function colorFor(v) {
+  const a = Math.min(1, Math.abs(v) / 0.015);
+  return {fill: v >= 0 ? "var(--lead)" : "var(--lag)", op: (0.12 + 0.78 * a).toFixed(2)};
+}
+function drawHeat() {
+  const el = $("#heat"); if (!el || !S.data) return;
+  el.innerHTML = "";
+  const W = Math.max(300, Math.round(el.parentNode.clientWidth - 40)), narrow = W < 600, K = narrow ? 7 : 10, lw = narrow ? 52 : 150, top = 30, rh = 26;
+  const rows = S.data.sectors.slice().sort((a, b) => R(b).now - R(a).now), dates = rows[0].rot.daily.slice(-K).map(d => d.date);
+  const cw = (W - lw) / K, H = top + rows.length * rh + 6, n = +S.win;
+  el.setAttribute("viewBox", "0 0 " + W + " " + H);
+  dates.forEach((d, k) => { const t = svg("text", {x: lw + cw * (k + .5), y: 18, "text-anchor": "middle", class: "sm"}, el); t.textContent = d.slice(8) + "." + d.slice(5, 7) + "."; });
+  const from = Math.max(0, dates.length - n);
+  svg("rect", {x: lw + cw * from + 1, y: 23, width: cw * (dates.length - from) - 2, height: rows.length * rh + 8, rx: 8, fill: "none", stroke: "var(--accent)", "stroke-width": 1.5, "stroke-dasharray": "4 3"}, el);
+  rows.forEach((s, i) => {
+    const y = top + i * rh, t = svg("text", {x: 4, y: y + 17, class: "lbl"}, el);
+    t.innerHTML = '<tspan style="font-weight:700;fill:var(--text)">' + s.etf + "</tspan>" + (narrow ? "" : " " + esc(s.name));
+    const by = {}; s.rot.daily.forEach(d => by[d.date] = d.rel);
+    dates.forEach((d, k) => {
+      const v = by[d]; if (v == null) return;
+      const c = colorFor(v), g = svg("g", {}, el);
+      const ti = svg("title", {}, g); ti.textContent = s.etf + " " + d + ": " + nf(100 * v, 2, true) + " PP gegen den S&P 500";
+      svg("rect", {x: lw + cw * k + 1.5, y: y + 1.5, width: cw - 3, height: rh - 3, rx: 5, fill: c.fill, opacity: c.op}, g);
+      if (cw >= 30) { const tt = svg("text", {x: lw + cw * (k + .5), y: y + 17, "text-anchor": "middle"}, g); tt.style.fontSize = cw >= 44 ? "11.5px" : "10px"; tt.style.fill = "var(--text)"; tt.style.fontWeight = "600"; tt.textContent = nf(100 * v, 1, true); }
+    });
   });
+  el.setAttribute("aria-label", "Tag für Tag Rendite gegen den S&P 500 der letzten " + dates.length + " Handelstage für elf Sektoren. Der gestrichelte Rahmen markiert die gewählten " + n + " Tage.");
 }
-function radarInfo(s, rp, rn) {
-  const f = s.flow, br = S.breadth[s.etf], climb = rp[s.etf] - rn[s.etf];
-  $("#radar-readout").innerHTML = "<b>" + s.etf + " " + esc(s.name) + "</b>: früher Platz " + (rp[s.etf] + 1) + " (" + pct(s[S.past]) + "), jetzt Platz " + (rn[s.etf] + 1) + " (" + pct(s[S.now]) + ") gegen den S&P 500"
-    + (climb ? ", " + Math.abs(climb) + (climb > 0 ? " Plätze gutgemacht" : " Plätze verloren") : "")
-    + ". Tempo " + nf(s.pace5, 2, true) + " PP pro Tag (" + esc(s.pace_label) + ")"
-    + (f.cmf_rel != null ? ". Geldfluss gegen S&P " + nf(f.cmf_rel, 2, true) + " (vor 10 Tagen " + nf(f.cmf_rel10, 2, true) + "), Volumenanstieg " + nf(f.vol_rel, 2) + "× des S&P-Anstiegs" : "")
-    + (br ? ". Breite: " + Math.round(br.pct50 * 100) + " % der " + br.n + " größten Werte über dem 50er, " + Math.round(br.pct200 * 100) + " % über dem 200er EMA" : "")
-    + ". Momentum " + s.mom.score + " von 5 (" + s.mom.label + ").";
+function renderTable() {
+  const el = $("#rot-table"); if (!el || !S.data) return;
+  const rows = S.data.sectors.slice().sort((a, b) => R(b).now - R(a).now), winName = WINS.find(w => w[0] === S.win)[1];
+  el.innerHTML = "<thead><tr><th>ETF</th><th>Letzte " + winName + "</th><th>Davor</th><th>Wechsel</th><th>Geldfluss</th><th>Breite</th><th>Momentum</th></tr></thead><tbody>"
+    + rows.map(s => {
+      const r = R(s), br = S.breadth[s.etf], sc = s.mom.score;
+      return '<tr tabindex="0" role="button" data-etf="' + s.etf + '" aria-label="' + s.etf + " " + esc(s.name) + ', Momentum ' + sc + ' von 5. Aktien öffnen"><td><b>' + s.etf + "</b> " + esc(s.name) + '</td><td class="' + (r.now >= 0 ? "up" : "dn") + '">' + nf(100 * r.now, 1, true) + " PP</td><td>" + nf(100 * r.prev, 1, true) + ' PP</td><td class="' + (r.delta >= 0 ? "up" : "dn") + '">' + (r.delta >= 0 ? "▲ " : "▼ ") + nf(100 * r.delta, 1, true) + " PP</td><td class=\"" + ((r.cmf_rel || 0) >= 0 ? "up" : "dn") + '">' + (r.cmf_rel == null ? "-" : nf(r.cmf_rel, 2, true)) + "</td><td>" + (br ? Math.round(br.pct50 * 100) + " % / " + Math.round(br.pct200 * 100) + " %" : "lädt ...") + '</td><td><span class="chip ' + (sc >= 4 ? "lead" : sc === 3 ? "weak" : "sig") + '">' + sc + " von 5</span></td></tr>";
+    }).join("") + "</tbody>";
+  el.querySelectorAll("tbody tr").forEach(tr => { const go = () => selectEtf(tr.dataset.etf, true); tr.addEventListener("click", go); tr.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }); });
 }
+function drawRotation() { drawFlow(); drawHeat(); renderTable(); }
 
 // ---------------------------------------------------------------- the stocks inside an ETF
 function renderChips() {
@@ -149,7 +154,7 @@ function renderChips() {
   order().forEach(s => {
     const b = document.createElement("button"); b.type = "button"; b.setAttribute("role", "radio"); b.dataset.etf = s.etf;
     b.setAttribute("aria-checked", String(s.etf === S.sel)); b.tabIndex = s.etf === S.sel ? 0 : -1;
-    b.innerHTML = "<b>" + s.etf + "</b><span>" + s.mom.score + "/5 · " + nf(100 * s.rel20, 1, true) + " PP</span>";
+    b.innerHTML = "<b>" + s.etf + "</b><span>" + nf(100 * R(s).now, 1, true) + " PP · " + s.mom.score + "/5</span>";
     b.setAttribute("aria-label", s.etf + " " + s.name + ", Momentum " + s.mom.score + " von 5");
     b.addEventListener("click", () => selectEtf(s.etf, false));
     box.appendChild(b);
@@ -158,7 +163,7 @@ function renderChips() {
 function selectEtf(etf, scroll) {
   S.sel = etf; renderChips(); renderStocks();
   if (scroll) $("#stocks").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"});
-  sectorData(etf).then(r => { S.loaded[etf] = r; S.breadth[etf] = r.breadth; drawRadarSoon(); if (S.sel === etf) renderStocks(); })
+  sectorData(etf).then(r => { S.loaded[etf] = r; S.breadth[etf] = r.breadth; refreshTableSoon(); if (S.sel === etf) renderStocks(); })
     .catch(e => { if (S.sel === etf) $("#stock-list").innerHTML = '<div class="err">' + esc(e.message) + "</div>"; });
 }
 function spark(c, up) {
@@ -207,7 +212,7 @@ async function loadAll() {
   for (const etf of first) {
     try { const r = await sectorData(etf); S.loaded[etf] = r; S.breadth[etf] = r.breadth; }
     catch (e) { S.breadth[etf] = null; if (etf === S.sel) $("#stock-list").innerHTML = '<div class="err">' + esc(e.message) + "</div>"; }
-    drawRadarSoon();
+    refreshTableSoon();
     if (etf === S.sel) renderStocks();
   }
 }
@@ -280,16 +285,15 @@ function runCalc() {
 async function start() {
   try { S.data = await api("/api/sectors"); }
   catch (e) { $("#headline").textContent = "Keine Daten"; $("#subline").innerHTML = '<span class="err">' + esc(e.message) + "</span>"; return; }
-  S.data.sectors = S.data.sectors.filter(s => s.rs && s.flow.cmf_rel != null);
+  S.data.sectors = S.data.sectors.filter(s => s.rs && s.flow.cmf_rel != null && ["3", "5", "10"].every(n => s.rot.windows[n]));
   S.sel = order()[0].etf;
   headline(); renderMarket();
-  seg($("#seg-past"), WIN_PAST, () => S.past, k => { S.past = k; drawRadar(); });
-  seg($("#seg-now"), WIN_NOW, () => S.now, k => { S.now = k; drawRadar(); });
+  seg($("#seg-win"), WINS, () => S.win, k => { S.win = k; headline(); drawRotation(); renderChips(); });
   seg($("#sort-seg"), SORTS, () => S.sortKey, k => { S.sortKey = k; renderStocks(); });
   $("#k-ext").addEventListener("change", e => { S.showExt = e.target.checked; renderStocks(); });
-  drawRadar(); renderChips(); renderStocks();
+  drawRotation(); renderChips(); renderStocks();
   loadAll();
-  new ResizeObserver(() => { const w = $("#radar").parentNode.clientWidth; if (Math.abs(w - (S.lastW || 0)) > 12) { S.lastW = w; drawRadar(); } }).observe($("#radar").parentNode);
+  new ResizeObserver(() => { const w = $("#flow").parentNode.clientWidth; if (Math.abs(w - (S.lastW || 0)) > 12) { S.lastW = w; drawFlow(); drawHeat(); } }).observe($("#flow").parentNode);
   $("#refresh").onclick = async e => { e.target.disabled = true; e.target.textContent = "Lade ..."; try { await api("/api/sectors?fresh=1"); } catch (x) {} location.reload(); };
   try { S.odds = await api("/api/odds"); } catch (e) { $("#calc-out").innerHTML = '<div class="err">' + esc(e.message) + "</div>"; return; }
   document.querySelectorAll("#calc input,#calc select,#k-account,#k-risk").forEach(el => el.addEventListener("input", () => { clearTimeout(S.calcT); S.calcT = setTimeout(() => { runCalc(); if (el.id.startsWith("k-")) renderStocks(); }, 120); }));

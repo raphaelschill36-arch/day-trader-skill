@@ -86,9 +86,9 @@ python3 trader-app/server.py --open        # http://127.0.0.1:8765, or double-cl
 - **Marktlage:** S&P 500 against its 200 EMA, the VIX with its level and history, the expected move of a day, a week
   and a month (VIX divided by 16, 7.2 and 3.5), the VIX against the volatility that was actually realised, and
   whether the money sits in offensive or defensive sectors.
-- **Wohin fließt das Geld:** the eleven sector ETFs against the S&P 500: earlier rank against rank now (thick arrows for the
-  ones that gain places), pace per day, money flow (Chaikin) against the index, breadth (share of the 40 biggest holdings
-  over their 50 and 200 EMA) and five momentum checks.
+- **Von wo nach wo geht das Geld?** Only the last days: 3 days, 1 week or 2 weeks. Each ETF's return minus the S&P 500's
+  return, shown as a flow chart (laggards on the left, leaders on the right; the ribbons are an illustration, real ETF
+  flows are not freely available), a day-by-day heat map and a ranking with money flow (Chaikin) and five short momentum checks.
 - **Aktien aus den stärksten ETFs:** the biggest holdings of a chosen ETF, ranked by how strongly they beat it, with a
   stop (10-day low, at most 3 ATR away), targets in R and the share count for your account and risk.
 - **Chance-Risiko-Rechner:** measured hit rates for +10/+15/+20 % targets against -5/-8/-12 % stops, simulated over several trades.

@@ -39,18 +39,21 @@
     </details>
   </section>
 
-  <section class="card radar" aria-labelledby="radar-title">
+  <section class="card rot" aria-labelledby="rot-title">
     <div class="card-head">
-      <h2 id="radar-title">Wohin fließt das Geld?</h2>
-      <p class="hint">Links der frühere Platz, rechts der Platz jetzt, jeweils in Prozentpunkten gegen den S&amp;P 500. Je dicker der grüne Pfeil, desto mehr Plätze macht ein ETF gut. Ein Klick auf eine Zeile öffnet die Aktien dieses ETFs.</p>
+      <h2 id="rot-title">Von wo nach wo geht das Geld?</h2>
+      <p class="hint">Gemessen wird die Rendite jedes ETFs minus die Rendite des S&amp;P 500 über die letzten Handelstage. Links stehen die ETFs, die dem Index hinterherliefen (Geld geht raus), rechts die, die ihm davonliefen (Geld geht rein). Ein Klick öffnet die Aktien des ETFs.</p>
     </div>
     <div class="radar-ctl">
-      <div class="ctl-pair"><span class="ctl-l">Früher</span><div class="seg" id="seg-past" role="radiogroup" aria-label="Früherer Zeitraum"></div></div>
-      <div class="ctl-pair"><span class="ctl-l">Jetzt</span><div class="seg" id="seg-now" role="radiogroup" aria-label="Aktueller Zeitraum"></div></div>
+      <div class="ctl-pair"><span class="ctl-l">Zeitraum</span><div class="seg" id="seg-win" role="radiogroup" aria-label="Zeitraum der Rotation"></div></div>
     </div>
-    <svg id="radar" role="group" aria-label="Momentum-Radar der elf Sektoren"></svg>
-    <p class="readout" id="radar-readout">Fahre über eine Zeile für die Details.</p>
-    <p class="hint"><b>Tempo:</b> Mehrrendite gegen den S&amp;P 500 pro Handelstag der letzten Woche in Prozentpunkten, der Pfeil zeigt, ob es schneller wird als im Monat davor. <b>Geldfluss:</b> Chaikin Money Flow über 20 Tage aus Kurs und Volumen gegen den S&amp;P 500, rechts von der Mitte heißt mehr Kaufdruck; der hohle Kreis ist der Wert vor 10 Tagen. <b>Breite:</b> Anteil der 40 größten Aktien über dem 50er und dem 200er EMA. <b>Momentum:</b> fünf Prüfpunkte, 4 oder 5 ist stark. ETF-Volumen ist nur ein Näherungswert für Geldzuflüsse.</p>
+    <svg id="flow" role="group" aria-label="Fluss von den Verlierern zu den Gewinnern gegen den S&amp;P 500"></svg>
+    <p class="hint">Die Höhe der Balken ist der Anteil an der Mehr- oder Minderrendite. Die Bänder ordnen die Abflüsse den Zuflüssen proportional zu. Das ist eine Darstellung, keine Messung echter Einzelflüsse: Zu- und Abflüsse der ETFs selbst sind nicht frei verfügbar. <b>Geldfluss</b> ist Chaikin Money Flow (Kurs und Volumen) gegen den S&amp;P 500, plus heißt mehr Kaufdruck.</p>
+    <h3>Tag für Tag: Rendite gegen den S&amp;P 500 in Prozentpunkten</h3>
+    <svg id="heat" role="img" aria-label="Tag für Tag Rendite gegen den S&amp;P 500"></svg>
+    <h3>Rangliste für den Zeitraum</h3>
+    <div class="scroll"><table id="rot-table" class="rt"></table></div>
+    <p class="hint"><b>Wechsel</b> ist die letzte Periode minus die gleich lange Periode davor, also der Wechsel der Führung. <b>Breite</b> ist der Anteil der 40 größten Aktien über dem 50er und dem 200er EMA. <b>Momentum</b> sind fünf Prüfpunkte auf die letzten Tage (4 oder 5 ist stark).</p>
   </section>
 
   <section class="card stocks" id="stocks" aria-labelledby="stocks-title">

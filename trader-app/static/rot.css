@@ -69,24 +69,24 @@ h3{margin:20px 0 10px;font:600 16px var(--serif)}
 .more-body p{margin:8px 0}
 .more-body b{color:var(--text)}
 
-/* radar */
+/* rotation */
 .radar-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:6px 0 10px}
-#radar{width:100%;height:auto;display:block}
-#radar text{font-family:var(--sans)}
-.rd{cursor:pointer;outline:none}
-.rd .hit{fill:transparent}
-.rd:hover .hit,.rd:focus-visible .hit{fill:var(--surface2)}
-.rd.dim{opacity:.28}
-.rd .lbl{font-size:13px;fill:var(--muted)}
-.rd .sm{font-size:11px;fill:var(--muted)}
-.rd .hl{filter:drop-shadow(0 0 7px var(--lead))}
-.rd .flow{fill:none;stroke:#fff;stroke-opacity:.7;stroke-width:2;stroke-dasharray:5 14;stroke-linecap:round}
-@media (prefers-color-scheme:dark){.rd .flow{stroke:#0A0F1A;stroke-opacity:.55}}
-@media (prefers-reduced-motion:no-preference){.rd .flow{animation:flow 1.3s linear infinite}@keyframes flow{to{stroke-dashoffset:-19}}}
+#flow,#heat{width:100%;height:auto;display:block}
+#flow text,#heat text{font-family:var(--sans)}
 .rd-h{font-size:11.5px;font-weight:650;fill:var(--muted);letter-spacing:.05em;text-transform:uppercase}
-.badge-t{font-size:12px;font-weight:700}
-.readout{margin:8px 2px 4px;min-height:22px;color:var(--muted);font-size:14px}
-.readout b{color:var(--text)}
+.sm{font-size:11px;fill:var(--muted)}
+.lbl{font-size:13px;fill:var(--muted)}
+.nd{cursor:pointer;outline:none}
+.nd:focus-visible rect{stroke:var(--accent);stroke-width:3}
+.rb{transition:opacity .2s}.rb.dim{opacity:.08}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:14px}
+.rt{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:14px;min-width:620px}
+.rt th{text-align:right;font-size:11.5px;font-weight:650;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+.rt td{text-align:right;padding:9px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+.rt th:first-child,.rt td:first-child{text-align:left}
+.rt tbody tr{cursor:pointer}.rt tbody tr:hover td{background:var(--surface2)}
+.rt tbody tr:last-child td{border-bottom:0}
+.rt tbody tr:focus-visible{outline:3px solid var(--accent);outline-offset:-3px}
 
 /* stocks */
 .stk-ctl{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px 16px;margin:6px 0 10px;align-items:end}

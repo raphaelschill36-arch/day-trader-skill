@@ -69,11 +69,6 @@ class Indicators(unittest.TestCase):
         self.assertAlmostEqual(sectors.pct_change([100, 101, 110], 2), 0.10)
         self.assertIsNone(sectors.pct_change([1, 2], 5))
         self.assertAlmostEqual(sectors.pace(0.10, 5), 2.0)             # 10 % in 5 days = 2 points a day
-        self.assertEqual(sectors.pace_label(0.4, 0.2, 0.1), "beschleunigt")
-        self.assertEqual(sectors.pace_label(0.1, 0.2, 0.3), "verliert Tempo")
-        self.assertEqual(sectors.pace_label(-0.4, -0.2, -0.1), "fällt schneller")
-        self.assertEqual(sectors.pace_label(-0.1, -0.2, -0.3), "Abgabe lässt nach")
-        self.assertEqual(sectors.pace_label(None, 0.2, 0.3), "unklar")
 
     def test_atr_cmf_and_volume_ratio_by_hand(self):
         b = bars([10.0] * 20, high=[11.0] * 20, low=[9.0] * 20)
@@ -152,17 +147,47 @@ class Momentum(unittest.TestCase):
         self.assertGreater(rs["dist21"], 0)
         self.assertIsNone(sectors.rs_state({"dates": ["a"], "c": [1.0]}, {"dates": ["a"], "c": [1.0]}))
 
+    def test_rotation_by_hand(self):
+        n = 40
+        d = ["d%02d" % i for i in range(n)]
+        spy = {"dates": d, "c": [100.0] * n, "h": [101.0] * n, "l": [99.0] * n, "v": [1000] * n}
+        # the sector gains 1 % a day, flat against a flat index: ahead by 1.01^k - 1 over k days
+        up = {"dates": d, "c": [100 * 1.01 ** i for i in range(n)], "h": [100 * 1.01 ** i + 1 for i in range(n)], "l": [100 * 1.01 ** i - 1 for i in range(n)], "v": [1000] * n}
+        r = sectors.rotation_state(up, spy)
+        w5 = r["windows"]["5"]
+        self.assertAlmostEqual(w5["now"], 1.01 ** 5 - 1, places=9)
+        self.assertAlmostEqual(w5["prev"], 1.01 ** 5 - 1, places=9)            # the 5 days BEFORE the last 5, not overlapping
+        self.assertAlmostEqual(w5["delta"], 0.0, places=9)
+        self.assertEqual(len(r["daily"]), 12)
+        self.assertAlmostEqual(r["daily"][-1]["rel"], 0.01, places=9)
+        self.assertEqual(r["daily"][-1]["date"], "d39")
+        # a sector that turns: flat for the week before, +2 % a day in the last three days
+        c = [100.0] * 37 + [102.0, 104.04, 106.1208]
+        turn = dict(up, c=c)
+        w3 = sectors.rotation_state(turn, spy)["windows"]["3"]
+        self.assertAlmostEqual(w3["now"], 1.02 ** 3 - 1, places=6)
+        self.assertAlmostEqual(w3["prev"], 0.0, places=9)
+        self.assertGreater(w3["delta"], 0.06)
+        # a sector against a rising index: the index's return is subtracted
+        rising = dict(spy, c=[100 * 1.005 ** i for i in range(n)])
+        self.assertAlmostEqual(sectors.rotation_state(up, rising)["windows"]["10"]["now"], 1.01 ** 10 - 1.005 ** 10, places=9)
+        # not enough history for the window before: None, never a wrong number
+        short = {"dates": d[:8], "c": [100.0] * 8, "h": [101.0] * 8, "l": [99.0] * 8, "v": [1000] * 8}
+        self.assertIsNone(sectors.rotation_state(short, dict(spy, dates=d[:8], c=[100.0] * 8, h=[101.0] * 8, l=[99.0] * 8, v=[1000] * 8))["windows"]["10"])
+
     def test_momentum_points_table(self):
-        base = {"rel20": 0.03, "rel5": 0.01, "accel": 0.2, "rs": {"dist21": 0.01}, "flow": {"cmf_rel": 0.1}}
-        m = sectors.momentum_points(base)
+        w = lambda now, prev, cmf: {"now": now, "prev": prev, "delta": now - prev, "cmf_rel": cmf}
+        full = {"rot": {"windows": {"3": w(0.01, 0.0, 0.1), "5": w(0.02, 0.0, 0.1), "10": w(0.03, 0.0, 0.1)}}}
+        m = sectors.momentum_points(full)
         self.assertEqual((m["score"], m["label"]), (5, "stark"))
-        self.assertEqual(sectors.momentum_points(dict(base, rel5=-0.01))["score"], 4)
-        self.assertEqual(sectors.momentum_points(dict(base, rel5=-0.01))["label"], "stark")
-        three = dict(base, rel5=-0.01, accel=-0.1)
-        self.assertEqual((sectors.momentum_points(three)["score"], sectors.momentum_points(three)["label"]), (3, "mittel"))
-        weak = {"rel20": -0.02, "rel5": -0.01, "accel": -0.1, "rs": {"dist21": -0.01}, "flow": {"cmf_rel": -0.1}}
+        no_flow = {"rot": {"windows": {"3": w(0.01, 0.0, 0.1), "5": w(0.02, 0.0, -0.1), "10": w(0.03, 0.0, 0.1)}}}
+        self.assertEqual((sectors.momentum_points(no_flow)["score"], sectors.momentum_points(no_flow)["label"]), (4, "stark"))
+        three = {"rot": {"windows": {"3": w(-0.01, 0.0, 0.1), "5": w(0.02, 0.03, -0.1), "10": w(0.03, 0.0, 0.1)}}}
+        self.assertEqual((sectors.momentum_points(three)["score"], sectors.momentum_points(three)["label"]), (2, "schwach"))
+        weak = {"rot": {"windows": {"3": w(-0.01, 0.0, -0.1), "5": w(-0.02, 0.0, -0.1), "10": w(-0.03, 0.0, -0.1)}}}
         self.assertEqual((sectors.momentum_points(weak)["score"], sectors.momentum_points(weak)["label"]), (0, "schwach"))
-        self.assertEqual(sectors.momentum_points({"rel20": None, "rel5": None, "accel": None, "rs": None, "flow": {}})["score"], 0)
+        self.assertEqual(sectors.momentum_points({"rot": {"windows": {}}})["score"], 0)
+        self.assertEqual(sectors.momentum_points({})["score"], 0)
 
     def test_market_state_by_hand(self):
         rnd = random.Random(2)
@@ -223,6 +248,9 @@ class Pages(unittest.TestCase):
             self.assertTrue(0 <= s["mom"]["score"] <= 5)
             self.assertIsNotNone(s["flow"]["cmf_rel"])
             self.assertAlmostEqual(s["rel20"], s["ret20"] - o["benchmark"]["ret20"])
+            for n in ("3", "5", "10"):
+                self.assertIsNotNone(s["rot"]["windows"][n])
+            self.assertEqual(len(s["rot"]["daily"]), 12)
         v = o["market"]["vix"]
         self.assertAlmostEqual(v["daily"], v["close"] / 16.0, delta=0.001)         # close is shown rounded to cents
         self.assertIn(o["market"]["risk"]["label"], ("offensiv vorn", "defensiv vorn", "ausgeglichen"))

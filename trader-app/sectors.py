@@ -289,26 +289,74 @@ def pace(ret, days):
     return None if ret is None else 100.0 * ret / days
 
 
-def pace_label(p5, p20, p60):
-    """Is the relative pace (against SPY, points per day) speeding up or slowing down? Last week against last month."""
-    if None in (p5, p20, p60):
-        return "unklar"
-    if p5 > 0:
-        return "beschleunigt" if p5 > p20 else "verliert Tempo"
-    return "fällt schneller" if p5 < p20 else "Abgabe lässt nach"
+ROT_WINDOWS = (3, 5, 10)         # trading days: three days, one week, two weeks
+
+
+def aligned_returns(sector, bench, n, back=0):
+    """Return of the sector and of the benchmark over n trading days that END `back` days before the last bar.
+    Both are read at the same dates. None when a date is missing."""
+    pos = {d: i for i, d in enumerate(bench["dates"])}
+    i1, i0 = len(sector["dates"]) - 1 - back, len(sector["dates"]) - 1 - back - n
+    if i0 < 0:
+        return None
+    j1, j0 = pos.get(sector["dates"][i1]), pos.get(sector["dates"][i0])
+    if j1 is None or j0 is None:
+        return None
+    return sector["c"][i1] / sector["c"][i0] - 1, bench["c"][j1] / bench["c"][j0] - 1
+
+
+def rotation_state(sector, bench):
+    """Where the money moved over the last days, measured against the S&P 500, for 3, 5 and 10 trading days:
+    now = the sector's return minus the index's over the last n days, prev = the same over the n days before
+    (so the two windows do not overlap), delta = now - prev (the change of leadership), and the money flow
+    (Chaikin, over at least 5 days) and the volume rise of the sector minus the index. Also the last 12
+    daily returns minus the index's, for the day-by-day table."""
+    out = {}
+    end_s, end_b = len(sector["c"]) - 1, len(bench["c"]) - 1
+    for n in ROT_WINDOWS:
+        now, prev = aligned_returns(sector, bench, n), aligned_returns(sector, bench, n, back=n)
+        if now is None or prev is None:
+            out[str(n)] = None
+            continue
+        k = max(n, 5)
+        cs, cb = cmf(sector, end_s, k), cmf(bench, end_b, k)
+        vs, vb = volume_window(sector, n), volume_window(bench, n)
+        out[str(n)] = {"ret": now[0], "now": now[0] - now[1], "prev": prev[0] - prev[1], "delta": (now[0] - now[1]) - (prev[0] - prev[1]),
+                       "cmf_rel": None if cs is None or cb is None else cs - cb, "vol_rel": None if not vs or not vb else vs / vb}
+    pos = {d: i for i, d in enumerate(bench["dates"])}
+    daily = []
+    for i in range(len(sector["dates"]) - 12, len(sector["dates"])):
+        d = sector["dates"][i]
+        j = pos.get(d)
+        if i < 1 or j is None or j < 1:
+            continue
+        r, rb = sector["c"][i] / sector["c"][i - 1] - 1, bench["c"][j] / bench["c"][j - 1] - 1
+        daily.append({"date": d, "ret": r, "rel": r - rb})
+    return {"windows": out, "daily": daily}
+
+
+def volume_window(b, n):
+    """Average volume of the last n days over the average of the 20 days before them (bars without volume left out)."""
+    v = b["v"]
+    recent = [x for x in v[-n:] if x]
+    base = [x for x in v[-n - 20:-n] if x]
+    if len(recent) < max(1, n - 1) or len(base) < 10:
+        return None
+    return (sum(recent) / len(recent)) / (sum(base) / len(base))
 
 
 def momentum_points(st):
-    """Five plain checks on one sector ETF (st = sector_row), all against the S&P 500:
-    1 month ahead, 1 week ahead, the weekly pace above the monthly pace, the line sector / S&P 500 over its
-    21-day average, and the money flow above the S&P 500's. 4 or 5 = 'stark', 3 = 'mittel', else 'schwach'."""
-    rs, f = st.get("rs"), st.get("flow") or {}
+    """Five plain checks on one sector ETF (st = sector_row), all against the S&P 500 and all on the last days:
+    ahead over 10, 5 and 3 trading days, last week better than the week before, and the money flow above the
+    index's. 4 or 5 = 'stark', 3 = 'mittel', else 'schwach'."""
+    w = (st.get("rot") or {}).get("windows") or {}
+    r3, r5, r10 = w.get("3"), w.get("5"), w.get("10")
     checks = [
-        ("1 Monat gegen den S&P 500 vorn", st.get("rel20") is not None and st["rel20"] > 0),
-        ("1 Woche gegen den S&P 500 vorn", st.get("rel5") is not None and st["rel5"] > 0),
-        ("Tempo steigt: die Woche läuft schneller als der Monat", st.get("accel") is not None and st["accel"] > 0),
-        ("Linie Sektor / S&P 500 über ihrem 21-Tage-Mittel", rs is not None and rs["dist21"] > 0),
-        ("Geld fließt zu: Money Flow über dem des S&P 500", f.get("cmf_rel") is not None and f["cmf_rel"] > 0),
+        ("2 Wochen (10 Tage) gegen den S&P 500 vorn", bool(r10 and r10["now"] > 0)),
+        ("1 Woche (5 Tage) vorn", bool(r5 and r5["now"] > 0)),
+        ("3 Tage vorn", bool(r3 and r3["now"] > 0)),
+        ("Diese Woche besser als die Woche davor", bool(r5 and r5["delta"] > 0)),
+        ("Geld fließt zu: Money Flow über dem des S&P 500", bool(r5 and r5["cmf_rel"] is not None and r5["cmf_rel"] > 0)),
     ]
     n = sum(1 for _, ok in checks if ok)
     return {"score": n, "label": "stark" if n >= 4 else "mittel" if n == 3 else "schwach",
@@ -321,10 +369,7 @@ def sector_row(etf, name, b, bench, spy0):
     st = chart_state(b)
     for k, sk in (("rel5", "ret5"), ("rel10", "ret10"), ("rel20", "ret20"), ("rel60", "ret60"), ("rel120", "ret120")):
         st[k] = st[sk] - spy0[sk] if st[sk] is not None and spy0[sk] is not None else None
-    st["pace5"], st["pace20"], st["pace60"] = (pace(st[k], d) for k, d in (("rel5", 5), ("rel20", 20), ("rel60", 60)))
-    st["accel"] = None if st["pace5"] is None or st["pace20"] is None else st["pace5"] - st["pace20"]
-    st["pace_label"] = pace_label(st["pace5"], st["pace20"], st["pace60"])
-    st.update(etf=etf, name=name, rs=rs_state(b, bench))
+    st.update(etf=etf, name=name, rs=rs_state(b, bench), rot=rotation_state(b, bench))
     f = st["flow"]
     f["cmf_rel"] = None if f["cmf"] is None or spy_flow["cmf"] is None else f["cmf"] - spy_flow["cmf"]
     f["cmf_rel10"] = None if f["cmf10"] is None or spy_flow["cmf10"] is None else f["cmf10"] - spy_flow["cmf10"]
