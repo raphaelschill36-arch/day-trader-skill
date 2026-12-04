@@ -15,7 +15,7 @@ const api = async (p) => { const r = await fetch(p), j = await r.json(); if (!r.
 
 const WINS = [["3", "3 Tage"], ["5", "1 Woche"], ["10", "2 Wochen"]];
 const SORTS = [["rel5", "1 Woche"], ["rel20", "1 Monat"], ["rel60", "3 Monate"]];
-const S = {data: null, win: "5", sel: null, sortKey: "rel20", cache: {}, loaded: {}, breadth: {}, odds: null};
+const S = {data: null, win: "5", sel: null, sortKey: "rel20", cache: {}, loaded: {}, breadth: {}, odds: null, pick: null};
 
 function seg(box, items, cur, pick) {
   box.innerHTML = "";
@@ -94,19 +94,21 @@ function drawFlow() {
   }));
   const node = (x, p, x_, side) => {
     const s = x_.s, r = R(s), cmf = r.cmf_rel, g = svg("g", {class: "nd", tabindex: 0, role: "button", "data-etf": s.etf}, nodes);
-    g.setAttribute("aria-label", s.etf + " " + s.name + ", " + nf(100 * x_.v, 1, true) + " Prozentpunkte gegen den S&P 500 in den letzten " + winName + (cmf != null ? ", Geldfluss " + nf(cmf, 2, true) : "") + ". Aktien öffnen");
+    g.setAttribute("aria-label", s.etf + " " + s.name + ", " + nf(100 * x_.v, 1, true) + " Prozentpunkte gegen den S&P 500 in den letzten " + winName + (cmf != null ? ", Geldfluss " + nf(cmf, 2, true) : "") + ". Kerzen und Geldquellen öffnen");
     svg("rect", {x, y: p.y, width: nw, height: p.h, rx: 4, fill: side === "L" ? "var(--lag)" : "var(--lead)"}, g);
     const cy = p.y + p.h / 2, tx = side === "L" ? x - 8 : x + nw + 8, an = side === "L" ? "end" : "start";
     const t1 = svg("text", {x: tx, y: cy - 2, "text-anchor": an, class: "lbl"}, g); t1.innerHTML = '<tspan style="font-weight:700;fill:var(--text)">' + s.etf + "</tspan>" + (narrow ? "" : " " + esc(s.name));
     T(tx, cy + 13, nf(100 * x_.v, 1, true) + " PP" + (narrow || cmf == null ? "" : " · Geldfluss " + nf(cmf, 2, true)), "sm", an);
     g.querySelectorAll("text").forEach(t => g.appendChild(t));
     const on = () => { ribbons.querySelectorAll(".rb").forEach(r => r.classList.toggle("dim", r.dataset.l !== s.etf && r.dataset.g !== s.etf)); };
-    const off = () => ribbons.querySelectorAll(".rb").forEach(r => r.classList.remove("dim"));
+    const off = () => ribbons.querySelectorAll(".rb").forEach(r => r.classList.toggle("dim", !!S.pick && r.dataset.l !== S.pick && r.dataset.g !== S.pick));
+    if (S.pick === s.etf) g.classList.add("picked");
     g.addEventListener("pointerenter", on); g.addEventListener("pointerleave", off); g.addEventListener("focus", on); g.addEventListener("blur", off);
-    g.addEventListener("click", () => selectEtf(s.etf, true));
-    g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectEtf(s.etf, true); } });
+    g.addEventListener("click", () => pickEtf(s.etf, false));
+    g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickEtf(s.etf, false); } });
   };
   L.forEach((x, i) => node(xL, pL[i], x, "L")); G.forEach((x, j) => node(xG, pG[j], x, "G"));
+  if (S.pick) ribbons.querySelectorAll(".rb").forEach(r => r.classList.toggle("dim", r.dataset.l !== S.pick && r.dataset.g !== S.pick));
 }
 function colorFor(v) {
   const a = Math.min(1, Math.abs(v) / 0.015);
@@ -142,11 +144,67 @@ function renderTable() {
   el.innerHTML = "<thead><tr><th>ETF</th><th>Letzte " + winName + "</th><th>Davor</th><th>Wechsel</th><th>Geldfluss</th><th>Breite</th><th>Momentum</th></tr></thead><tbody>"
     + rows.map(s => {
       const r = R(s), br = S.breadth[s.etf], sc = s.mom.score;
-      return '<tr tabindex="0" role="button" data-etf="' + s.etf + '" aria-label="' + s.etf + " " + esc(s.name) + ', Momentum ' + sc + ' von 5. Aktien öffnen"><td><b>' + s.etf + "</b> " + esc(s.name) + '</td><td class="' + (r.now >= 0 ? "up" : "dn") + '">' + nf(100 * r.now, 1, true) + " PP</td><td>" + nf(100 * r.prev, 1, true) + ' PP</td><td class="' + (r.delta >= 0 ? "up" : "dn") + '">' + (r.delta >= 0 ? "▲ " : "▼ ") + nf(100 * r.delta, 1, true) + " PP</td><td class=\"" + ((r.cmf_rel || 0) >= 0 ? "up" : "dn") + '">' + (r.cmf_rel == null ? "-" : nf(r.cmf_rel, 2, true)) + "</td><td>" + (br ? Math.round(br.pct50 * 100) + " % / " + Math.round(br.pct200 * 100) + " %" : "lädt ...") + '</td><td><span class="chip ' + (sc >= 4 ? "lead" : sc === 3 ? "weak" : "sig") + '">' + sc + " von 5</span></td></tr>";
+      return '<tr tabindex="0" role="button" data-etf="' + s.etf + '" aria-label="' + s.etf + " " + esc(s.name) + ', Momentum ' + sc + ' von 5. Kerzen öffnen"><td><b>' + s.etf + "</b> " + esc(s.name) + '</td><td class="' + (r.now >= 0 ? "up" : "dn") + '">' + nf(100 * r.now, 1, true) + " PP</td><td>" + nf(100 * r.prev, 1, true) + ' PP</td><td class="' + (r.delta >= 0 ? "up" : "dn") + '">' + (r.delta >= 0 ? "▲ " : "▼ ") + nf(100 * r.delta, 1, true) + " PP</td><td class=\"" + ((r.cmf_rel || 0) >= 0 ? "up" : "dn") + '">' + (r.cmf_rel == null ? "-" : nf(r.cmf_rel, 2, true)) + "</td><td>" + (br ? Math.round(br.pct50 * 100) + " % / " + Math.round(br.pct200 * 100) + " %" : "lädt ...") + '</td><td><span class="chip ' + (sc >= 4 ? "lead" : sc === 3 ? "weak" : "sig") + '">' + sc + " von 5</span></td></tr>";
     }).join("") + "</tbody>";
-  el.querySelectorAll("tbody tr").forEach(tr => { const go = () => selectEtf(tr.dataset.etf, true); tr.addEventListener("click", go); tr.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }); });
+  el.querySelectorAll("tbody tr").forEach(tr => { const go = () => pickEtf(tr.dataset.etf, true); tr.addEventListener("click", go); tr.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }); });
 }
-function drawRotation() { drawFlow(); drawHeat(); renderTable(); }
+function drawRotation() { drawFlow(); drawHeat(); renderTable(); renderDetail(); }
+
+// ---------------------------------------------------------------- one ETF: candles, against the S&P 500, and where its money comes from / goes to
+function pickEtf(etf, scroll) {
+  S.pick = S.pick === etf && !scroll ? null : etf;
+  drawFlow(); renderDetail();
+  if (S.pick && scroll) $("#detail").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center"});
+}
+function candleSvg(c, n, W) {
+  const H = 190, pl = 6, pr = 44, pt = 8, pb = 20, lo = Math.min(...c.map(x => x.l)), hi = Math.max(...c.map(x => x.h)), sp = (hi - lo) || 1;
+  const y = v => pt + (H - pt - pb) * (1 - (v - lo) / sp), cw = (W - pl - pr) / c.length;
+  let o = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Kerzenchart der letzten ' + c.length + ' Handelstage">';
+  o += '<rect x="' + (pl + cw * (c.length - n)) + '" y="' + pt + '" width="' + cw * n + '" height="' + (H - pt - pb) + '" rx="6" fill="var(--accent)" opacity=".10"/>';
+  for (let k = 0; k <= 3; k++) { const v = lo + sp * k / 3, yy = y(v); o += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + yy + '" y2="' + yy + '" stroke="var(--line)"/><text x="' + (W - pr + 4) + '" y="' + (yy + 4) + '" class="sm">' + nf(v, 2) + "</text>"; }
+  c.forEach((x, i) => {
+    const up = x.c >= x.o, col = up ? "var(--lead)" : "var(--lag)", cx = pl + cw * (i + .5), bw = Math.max(2, cw * .62), top = y(Math.max(x.o, x.c)), bh = Math.max(1.5, Math.abs(y(x.o) - y(x.c)));
+    o += '<g><title>' + x.d + "  O " + nf(x.o, 2) + "  H " + nf(x.h, 2) + "  L " + nf(x.l, 2) + "  S " + nf(x.c, 2) + '</title><line x1="' + cx + '" x2="' + cx + '" y1="' + y(x.h) + '" y2="' + y(x.l) + '" stroke="' + col + '" stroke-width="1.4"/><rect x="' + (cx - bw / 2) + '" y="' + top + '" width="' + bw + '" height="' + bh + '" rx="1.5" fill="' + col + '"/></g>';
+    if (i % Math.ceil(c.length / (W < 500 ? 4 : 7)) === 0) o += '<text x="' + cx + '" y="' + (H - 5) + '" text-anchor="middle" class="sm">' + x.d.slice(8) + "." + x.d.slice(5, 7) + ".</text>";
+  });
+  return o + "</svg>";
+}
+function relSvg(r, n, W) {
+  const H = 150, pl = 6, pr = 44, pt = 10, pb = 20, vals = r.flatMap(x => [x.etf, x.spy]), lo = Math.min(...vals), hi = Math.max(...vals), sp = (hi - lo) || 1;
+  const y = v => pt + (H - pt - pb) * (1 - (v - lo) / sp), x = i => pl + (W - pl - pr) * i / (r.length - 1);
+  const pts = k => r.map((d, i) => x(i).toFixed(1) + "," + y(d[k]).toFixed(1)).join(" ");
+  const i0 = r.length - 1 - n, last = r[r.length - 1], lead = last.etf >= last.spy;
+  let o = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="ETF und S&P 500 nebeneinander, beide am Anfang auf 100 gesetzt">';
+  o += '<rect x="' + x(i0) + '" y="' + pt + '" width="' + (x(r.length - 1) - x(i0)) + '" height="' + (H - pt - pb) + '" rx="6" fill="var(--accent)" opacity=".10"/>';
+  o += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(100) + '" y2="' + y(100) + '" stroke="var(--line)" stroke-dasharray="3 3"/>';
+  o += '<polyline fill="none" stroke="var(--muted)" stroke-width="2" stroke-linejoin="round" points="' + pts("spy") + '"/>';
+  o += '<polyline fill="none" stroke="' + (lead ? "var(--lead)" : "var(--lag)") + '" stroke-width="2.6" stroke-linejoin="round" points="' + pts("etf") + '"/>';
+  o += '<text x="' + (W - pr + 4) + '" y="' + (y(last.etf) + 4) + '" class="sm" style="fill:var(--text);font-weight:700">ETF</text><text x="' + (W - pr + 4) + '" y="' + (y(last.spy) + (Math.abs(y(last.etf) - y(last.spy)) < 12 ? (lead ? 14 : -6) : 4)) + '" class="sm">S&amp;P</text>';
+  [0, Math.floor((r.length - 1) / 2), r.length - 1].forEach(i => o += '<text x="' + Math.min(Math.max(x(i), 22), W - pr - 10) + '" y="' + (H - 5) + '" text-anchor="middle" class="sm">' + r[i].d.slice(8) + "." + r[i].d.slice(5, 7) + ".</text>");
+  return o + "</svg>";
+}
+function partners(s) {
+  const rows = S.data.sectors.map(t => ({t, v: R(t).now})), L = rows.filter(x => x.v < 0), G = rows.filter(x => x.v >= 0);
+  const mine = R(s).now, isG = mine >= 0, other = isG ? L : G, sum = other.reduce((a, x) => a + Math.abs(x.v), 0);
+  return {isG, list: other.map(x => ({etf: x.t.etf, name: x.t.name, v: x.v, share: Math.abs(x.v) / sum})).sort((a, b) => b.share - a.share)};
+}
+function renderDetail() {
+  const el = $("#detail"); if (!el) return;
+  const s = S.data && S.pick && S.data.sectors.find(t => t.etf === S.pick);
+  if (!s) { el.hidden = true; el.innerHTML = ""; return; }
+  const n = +S.win, winName = WINS.find(w => w[0] === S.win)[1], r = R(s), W = Math.max(280, Math.round(el.clientWidth || el.parentNode.clientWidth - 40));
+  const c = s.rot.candles, rel = s.rot.rel, p = partners(s), cm = r.cmf_rel;
+  const verb = p.isG ? "Woher kommt das Geld?" : "Wohin geht das Geld?", pw = p.isG ? "kommt von" : "geht zu";
+  el.hidden = false;
+  el.innerHTML = '<div class="dt-head"><div><h3><b>' + s.etf + "</b> " + esc(s.name) + '</h3><p class="hint">Letzte ' + winName + ": " + '<b class="' + (r.now >= 0 ? "up" : "dn") + '">' + nf(100 * r.now, 1, true) + " PP</b> gegenüber dem S&amp;P 500 (ETF " + nf(100 * r.ret, 1, true) + " %, davor " + nf(100 * r.prev, 1, true) + " PP)"
+    + (cm != null ? ", Geldfluss " + nf(cm, 2, true) : "") + '.</p></div><div class="dt-btns"><button type="button" class="btn" id="dt-stocks">Aktien ansehen</button><button type="button" class="btn ghost" id="dt-close" aria-label="Schließen">✕</button></div></div>'
+    + '<div class="dt-grid"><div><h4>Kerzen, letzte ' + c.length + " Tage</h4>" + candleSvg(c, n, W > 700 ? W / 2 - 12 : W) + '<p class="hint">Grün = Schluss über Eröffnung. Das getönte Feld sind die gewählten ' + winName + '.</p></div>'
+    + "<div><h4>Im Verhältnis zum S&amp;P 500</h4>" + relSvg(rel, n, W > 700 ? W / 2 - 12 : W) + '<p class="hint">Beide starten bei 100. Die dicke Linie ist der ETF, die graue der S&amp;P 500. Liegt die dicke Linie darüber, läuft der ETF dem Index davon.</p></div></div>'
+    + "<h4>" + verb + "</h4><div class=\"pt-list\">" + p.list.map(x => '<div class="pt-row"><span><b>' + x.etf + "</b> " + esc(x.name) + '</span><span class="pt-bar"><i style="width:' + Math.round(x.share * 100) + '%;background:var(' + (p.isG ? "--lag" : "--lead") + ')"></i></span><span class="pt-v">' + Math.round(x.share * 100) + " % · " + nf(100 * x.v, 1, true) + " PP</span></div>").join("") + "</div>"
+    + '<p class="hint">' + s.etf + " " + pw + " rechnerisch anteilig zu den ETFs auf der anderen Seite, im Verhältnis ihrer Mehr- oder Minderrendite gegen den S&amp;P 500. Das ist die Aufteilung der Bänder oben, keine gemessenen Einzelflüsse.</p>";
+  $("#dt-stocks").addEventListener("click", () => selectEtf(s.etf, true));
+  $("#dt-close").addEventListener("click", () => { S.pick = null; drawFlow(); renderDetail(); });
+}
 
 // ---------------------------------------------------------------- the stocks inside an ETF
 function renderChips() {

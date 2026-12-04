@@ -159,6 +159,11 @@ class Momentum(unittest.TestCase):
         self.assertAlmostEqual(w5["prev"], 1.01 ** 5 - 1, places=9)            # the 5 days BEFORE the last 5, not overlapping
         self.assertAlmostEqual(w5["delta"], 0.0, places=9)
         self.assertEqual(len(r["daily"]), 12)
+        self.assertEqual(len(r["candles"]), 30)                                   # candles for the click-through chart
+        self.assertEqual(len(r["rel"]), 30)
+        self.assertAlmostEqual(r["rel"][0]["etf"], 100.0)
+        self.assertAlmostEqual(r["rel"][0]["spy"], 100.0)
+        self.assertAlmostEqual(r["rel"][-1]["etf"], 100 * 1.01 ** 29, places=6)
         self.assertAlmostEqual(r["daily"][-1]["rel"], 0.01, places=9)
         self.assertEqual(r["daily"][-1]["date"], "d39")
         # a sector that turns: flat for the week before, +2 % a day in the last three days

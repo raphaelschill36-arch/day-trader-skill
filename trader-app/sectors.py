@@ -332,7 +332,18 @@ def rotation_state(sector, bench):
             continue
         r, rb = sector["c"][i] / sector["c"][i - 1] - 1, bench["c"][j] / bench["c"][j - 1] - 1
         daily.append({"date": d, "ret": r, "rel": r - rb})
-    return {"windows": out, "daily": daily}
+    # the last 30 bars as candles, and the sector and the index side by side (both set to 100 at the first bar)
+    pos = {d: i for i, d in enumerate(bench["dates"])}
+    candles, line = [], []
+    for i in range(max(0, len(sector["dates"]) - 30), len(sector["dates"])):
+        d = sector["dates"][i]
+        j = pos.get(d)
+        if j is None:
+            continue
+        candles.append({"d": d, "o": (sector.get("o") or sector["c"])[i], "h": sector["h"][i], "l": sector["l"][i], "c": sector["c"][i]})
+        line.append((sector["c"][i], bench["c"][j]))
+    rel = [{"d": c["d"], "etf": 100 * a / line[0][0], "spy": 100 * b / line[0][1]} for c, (a, b) in zip(candles, line)]
+    return {"windows": out, "daily": daily, "candles": candles, "rel": rel}
 
 
 def volume_window(b, n):

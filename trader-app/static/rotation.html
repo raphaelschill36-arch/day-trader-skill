@@ -42,12 +42,13 @@
   <section class="card rot" aria-labelledby="rot-title">
     <div class="card-head">
       <h2 id="rot-title">Von wo nach wo geht das Geld?</h2>
-      <p class="hint">Gemessen wird die Rendite jedes ETFs minus die Rendite des S&amp;P 500 über die letzten Handelstage. Links stehen die ETFs, die dem Index hinterherliefen (Geld geht raus), rechts die, die ihm davonliefen (Geld geht rein). Ein Klick öffnet die Aktien des ETFs.</p>
+      <p class="hint">Gemessen wird die Rendite jedes ETFs minus die Rendite des S&amp;P 500 über die letzten Handelstage. Links stehen die ETFs, die dem Index hinterherliefen (Geld geht raus), rechts die, die ihm davonliefen (Geld geht rein). Klick auf einen ETF (links oder rechts) zeigt darunter seine Kerzen und woher sein Geld kommt oder wohin es geht.</p>
     </div>
     <div class="radar-ctl">
       <div class="ctl-pair"><span class="ctl-l">Zeitraum</span><div class="seg" id="seg-win" role="radiogroup" aria-label="Zeitraum der Rotation"></div></div>
     </div>
     <svg id="flow" role="group" aria-label="Fluss von den Verlierern zu den Gewinnern gegen den S&amp;P 500"></svg>
+    <div id="detail" class="detail" hidden></div>
     <p class="hint">Die Höhe der Balken ist der Anteil an der Mehr- oder Minderrendite. Die Bänder ordnen die Abflüsse den Zuflüssen proportional zu. Das ist eine Darstellung, keine Messung echter Einzelflüsse: Zu- und Abflüsse der ETFs selbst sind nicht frei verfügbar. <b>Geldfluss</b> ist Chaikin Money Flow (Kurs und Volumen) gegen den S&amp;P 500, plus heißt mehr Kaufdruck.</p>
     <h3>Tag für Tag: Rendite gegen den S&amp;P 500 in Prozentpunkten</h3>
     <svg id="heat" role="img" aria-label="Tag für Tag Rendite gegen den S&amp;P 500"></svg>
