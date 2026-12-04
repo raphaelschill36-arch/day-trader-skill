@@ -305,6 +305,52 @@ def aligned_returns(sector, bench, n, back=0):
     return sector["c"][i1] / sector["c"][i0] - 1, bench["c"][j1] / bench["c"][j0] - 1
 
 
+def gap_state(b, look=30, min_atr=0.5):
+    """Price gaps in the last `look` bars: the day's whole range lies above the day before's high (gap up) or below
+    its low (gap down), by at least `min_atr` ATR. The gap zone runs from the old high to the new low (up) or from the
+    new high to the old low (down). status: "open" (price has not come back into the zone), "partial" (it came back in
+    but not all the way), "closed" (it came back all the way to the old high / low). Newest gap first."""
+    n = len(b["c"])
+    a = atr(b)
+    out = []
+    if n < 3 or not a:
+        return out
+    for i in range(max(1, n - look), n):
+        if b["l"][i] > b["h"][i - 1]:
+            kind, lo, hi = "up", b["h"][i - 1], b["l"][i]
+        elif b["h"][i] < b["l"][i - 1]:
+            kind, lo, hi = "down", b["h"][i], b["l"][i - 1]
+        else:
+            continue
+        if hi - lo < min_atr * a:
+            continue
+        status, closed = "open", None
+        for j in range(i + 1, n):
+            if kind == "up":
+                if b["l"][j] <= lo:
+                    status, closed = "closed", b["dates"][j]
+                    break
+                if b["l"][j] < hi:
+                    status = "partial"
+            else:
+                if b["h"][j] >= hi:
+                    status, closed = "closed", b["dates"][j]
+                    break
+                if b["h"][j] > lo:
+                    status = "partial"
+        out.append({"type": kind, "date": b["dates"][i], "lo": lo, "hi": hi, "size_pct": (hi - lo) / b["c"][i - 1], "size_atr": (hi - lo) / a,
+                    "days": n - 1 - i, "status": status, "closed": closed})
+    out.reverse()
+    return out
+
+
+def candles_of(b, k=40):
+    """The last k bars with the 50 and 200 EMA, for a small candle chart."""
+    e50, e200 = ema_series(b["c"], 50), ema_series(b["c"], 200)
+    o = b.get("o") or b["c"]
+    return [{"d": b["dates"][i], "o": o[i], "h": b["h"][i], "l": b["l"][i], "c": b["c"][i], "e50": e50[i], "e200": e200[i]} for i in range(max(0, len(b["c"]) - k), len(b["c"]))]
+
+
 def turn_state(b, bench, look=15):
     """The turning point: the lowest low of the last `look` bars, if the price fell clearly into it (at least
     2.5 ATR from the 20-bar high before it) and has turned up since. Reports how far it has bounced (in percent and in
@@ -391,7 +437,7 @@ def rotation_state(sector, bench):
     for k, e in (("50", e50[-1]), ("200", e200[-1])):
         ext["dist" + k] = None if not e else last / e - 1
         ext["atr" + k] = None if not e or not a else (last - e) / a
-    return {"windows": out, "daily": daily, "candles": candles, "rel": rel, "ext": ext, "turn": turn_state(sector, bench)}
+    return {"windows": out, "daily": daily, "candles": candles, "rel": rel, "ext": ext, "turn": turn_state(sector, bench), "gaps": gap_state(sector)}
 
 
 def volume_window(b, n):
@@ -519,7 +565,8 @@ def stock_row(b, etf_closes):
             "rel5": rel5, "rel20": rel20, "rel60": rel60, "accel": pace(rel5, 5) - pace(rel20, 20),
             "dist50": price / e50 - 1, "dist200": price / e200 - 1, "rsi": round(rsi(c), 1),
             "atr": round(a, 4), "atr_pct": a / price, "low10": round(min(b["l"][-10:]), 2), "high20": round(max(b["h"][-20:]), 2),
-            "vol_ratio": volume_ratio(b), "spark": [round(x, 2) for x in c[-60:]]}
+            "vol_ratio": volume_ratio(b), "spark": [round(x, 2) for x in c[-60:]], "gaps": gap_state(b)[:3],
+            "candles": candles_of(b) if gap_state(b) else None}
 
 
 def sector_stocks(source, daily, etf, universe=40):

@@ -160,3 +160,10 @@ h3{margin:20px 0 10px;font:600 16px var(--serif)}
 .al-list{display:grid;gap:8px;margin:10px 0}
 .al{display:flex;flex-direction:column;gap:3px;text-align:left;width:100%;padding:12px 14px;border-radius:14px;border:1px solid var(--line);border-left:4px solid var(--turn);background:var(--surface2);color:var(--text);cursor:pointer;font:inherit;font-size:14px}
 .al-t{color:var(--muted);font-size:13px}
+
+:root{--gap:#2f9bff}
+.lg.gp{border-color:var(--gap)}
+.alerts h2.sub{margin:22px 0 4px;font-size:18px}.alerts .sub3{margin:12px 0 4px;font-size:14px;color:var(--muted)}
+.al.gap{border-left-color:var(--gap)}
+.gchart{margin:10px 0 0;border-top:1px solid var(--line);padding-top:8px}.gchart summary{cursor:pointer;font-size:13px;color:var(--muted);font-weight:600}.gchart svg{width:100%;height:auto;display:block;margin-top:6px}
+.scard.focus{outline:2px solid var(--gap);outline-offset:2px}

@@ -166,6 +166,20 @@ class Momentum(unittest.TestCase):
         self.assertAlmostEqual(r["rel"][-1]["etf"], 100 * 1.01 ** 29, places=6)
         self.assertAlmostEqual(r["daily"][-1]["rel"], 0.01, places=9)
         self.assertEqual(r["daily"][-1]["date"], "d39")
+        # gaps: bar 20 opens above bar 19's high (up gap 1.0 ATR-ish), bar 30 trades back down into it -> closed
+        g = 40
+        gc = [100.0] * 20 + [110.0] * 20
+        gb = {"dates": ["d%d" % i for i in range(g)], "o": gc, "c": gc, "h": [x + 1 for x in gc], "l": [x - 1 for x in gc], "v": [1000] * g}
+        gb["l"][30] = 100.0                                                       # comes back to the old high (101)
+        gp = sectors.gap_state(gb)
+        self.assertEqual(len(gp), 1)
+        self.assertEqual((gp[0]["type"], gp[0]["date"], gp[0]["status"], gp[0]["closed"]), ("up", "d20", "closed", "d30"))
+        self.assertAlmostEqual(gp[0]["lo"], 101.0)
+        self.assertAlmostEqual(gp[0]["hi"], 109.0)
+        gb["l"][30] = 109.0 - 0.5                                                 # only dips into the gap
+        self.assertEqual(sectors.gap_state(gb)[0]["status"], "partial")
+        gb["l"][30] = 109.0
+        self.assertEqual(sectors.gap_state(gb)[0]["status"], "open")
         # turning point: falls 40 days, then rises; low at bar 29 of 40, volume higher on the way up
         n2 = 40
         cc = [120 - i * 1.0 for i in range(30)] + [91 + (i + 1) * 1.2 for i in range(10)]

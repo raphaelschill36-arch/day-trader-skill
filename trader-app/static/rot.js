@@ -15,7 +15,7 @@ const api = async (p) => { const r = await fetch(p), j = await r.json(); if (!r.
 
 const WINS = [["3", "3 Tage"], ["5", "1 Woche"], ["10", "2 Wochen"]];
 const SORTS = [["rel5", "1 Woche"], ["rel20", "1 Monat"], ["rel60", "3 Monate"]];
-const S = {data: null, win: "5", sel: null, sortKey: "rel20", cache: {}, loaded: {}, breadth: {}, odds: null, pick: null};
+const S = {focus: null, data: null, win: "5", sel: null, sortKey: "rel20", cache: {}, loaded: {}, breadth: {}, odds: null, pick: null};
 
 function seg(box, items, cur, pick) {
   box.innerHTML = "";
@@ -156,11 +156,16 @@ function pickEtf(etf, scroll) {
   drawFlow(); renderDetail();
   if (S.pick && scroll) $("#detail").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center"});
 }
-function candleSvg(c, n, W, turn) {
-  const H = 190, pl = 6, pr = 44, pt = 8, pb = 20, ev = c.flatMap(x => [x.e50, x.e200]).filter(v => v != null), lo = Math.min(...c.map(x => x.l), ...ev), hi = Math.max(...c.map(x => x.h), ...ev), sp = (hi - lo) || 1;
+function candleSvg(c, n, W, turn, gaps) {
+  const H = 190, pl = 6, pr = 44, pt = 8, pb = 20, ev = c.flatMap(x => [x.e50, x.e200]).filter(v => v != null), gz = (gaps || []).flatMap(g => [g.lo, g.hi]), lo = Math.min(...c.map(x => x.l), ...ev, ...gz), hi = Math.max(...c.map(x => x.h), ...ev, ...gz), sp = (hi - lo) || 1;
   const y = v => pt + (H - pt - pb) * (1 - (v - lo) / sp), cw = (W - pl - pr) / c.length;
   let o = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Kerzenchart der letzten ' + c.length + ' Handelstage">';
-  o += '<rect x="' + (pl + cw * (c.length - n)) + '" y="' + pt + '" width="' + cw * n + '" height="' + (H - pt - pb) + '" rx="6" fill="var(--accent)" opacity=".10"/>';
+  if (n) o += '<rect x="' + (pl + cw * (c.length - n)) + '" y="' + pt + '" width="' + cw * n + '" height="' + (H - pt - pb) + '" rx="6" fill="var(--accent)" opacity=".10"/>';
+  (gaps || []).forEach(g => {
+    const i0 = c.findIndex(x => x.d === g.date); if (i0 < 0) return;
+    const i1 = g.closed ? c.findIndex(x => x.d === g.closed) : c.length - 1, x0 = pl + cw * (i0 - .5), x1 = pl + cw * ((i1 < 0 ? c.length - 1 : i1) + .5), op = g.status === "closed" ? .12 : .28;
+    o += '<rect x="' + x0 + '" y="' + y(g.hi) + '" width="' + Math.max(4, x1 - x0) + '" height="' + Math.max(2, y(g.lo) - y(g.hi)) + '" fill="var(--gap)" opacity="' + op + '" stroke="var(--gap)" stroke-dasharray="3 3"/>';
+  });
   for (let k = 0; k <= 3; k++) { const v = lo + sp * k / 3, yy = y(v); o += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + yy + '" y2="' + yy + '" stroke="var(--line)"/><text x="' + (W - pr + 4) + '" y="' + (yy + 4) + '" class="sm">' + nf(v, 2) + "</text>"; }
   const ema = (k, attrs) => { const pts = c.map((x, i) => x[k] == null ? null : (pl + cw * (i + .5)).toFixed(1) + "," + y(x[k]).toFixed(1)).filter(Boolean); return pts.length > 1 ? '<polyline fill="none" ' + attrs + ' points="' + pts.join(" ") + '"/>' : ""; };
   o += ema("e200", 'stroke="var(--ema200)" stroke-width="2.4"') + ema("e50", 'stroke="var(--ema50)" stroke-width="2" stroke-dasharray="5 4"');
@@ -200,6 +205,32 @@ function turnText(t) {
     + (t.stage === "late" ? " Das meiste der Bewegung ist schon gelaufen: für einen frühen Einstieg ist es vorbei." : t.stage === "early" ? " Der Abstand zum Tief ist noch klein: das ist die günstigste Phase, falls die Wende hält." : "") + "</p>"
     + '<p class="hint">Wendepunkt = tiefstes Tief der letzten 15 Handelstage nach einem klaren Rücksetzer (mindestens 2,5 ATR vom Hoch davor). Das ist ein Hinweis zum Hinschauen, kein Kaufsignal.</p>';
 }
+const GAPST = {open: "offen", partial: "teilweise gefüllt", closed: "geschlossen"};
+function gapLine(g) {
+  return (g.type === "up" ? "Lücke nach oben " : "Lücke nach unten ") + px(g.lo) + " bis " + px(g.hi) + " (" + nf(100 * g.size_pct, 1) + " %, " + nf(g.size_atr, 1) + " ATR) am " + dm(g.date) + (g.closed ? ", geschlossen am " + dm(g.closed) : "");
+}
+function gapItems() {
+  const out = [], dates = S.data.sectors[0].rot.candles.map(x => x.d), recent = dates[Math.max(0, dates.length - 6)];
+  const add = (etf, ticker, name, gaps) => (gaps || []).forEach(g => {
+    const fresh = g.status !== "closed" && g.days <= 5, justClosed = g.status === "closed" && g.closed >= recent;
+    if (fresh || justClosed) out.push({etf, ticker, name, g, kind: fresh ? "open" : "closed"});
+  });
+  S.data.sectors.forEach(sec => { add(sec.etf, null, sec.name, sec.rot.gaps); const d = S.loaded[sec.etf]; if (d) d.stocks.forEach(st => add(sec.etf, st.ticker, st.name, st.gaps)); });
+  const rank = x => x.g.days * 100 - x.g.size_atr;
+  return out.sort((a, b) => rank(a) - rank(b));
+}
+function gapHtml() {
+  const items = gapItems(), loaded = Object.keys(S.loaded).length, opens = items.filter(x => x.kind === "open").slice(0, 8), closes = items.filter(x => x.kind === "closed").slice(0, 5);
+  const card = x => '<button type="button" class="al gap" data-etf="' + x.etf + '"' + (x.ticker ? ' data-ticker="' + x.ticker + '"' : "") + '><span class="al-h"><b>' + (x.ticker || x.etf) + "</b> " + esc((x.ticker ? x.name : x.name + " (ETF)").slice(0, 30)) + ' <span class="chip ' + (x.kind === "closed" ? "sig" : x.g.type === "up" ? "lead" : "lag") + '">' + (x.kind === "closed" ? "gerade geschlossen" : x.g.type === "up" ? "Gap offen ▲" : "Gap offen ▼") + '</span></span><span class="al-t">' + esc(gapLine(x.g)) + (x.kind === "open" ? "; Kurs steht " + (x.g.status === "partial" ? "schon im Gap" : x.g.type === "up" ? "über der Lücke" : "unter der Lücke") : "") + ".</span></button>";
+  return "<h2 class=\"sub\">Kurslücken (Gaps)</h2>" + '<p class="hint">Neue Lücken der letzten 5 Handelstage in den ETFs und den 40 größten Aktien jedes ETFs (' + loaded + " von 11 ETFs geladen).</p>"
+    + (opens.length ? '<div class="al-list">' + opens.map(card).join("") + "</div>" : '<p class="hint">Keine neue offene Lücke gefunden.</p>')
+    + (closes.length ? '<h3 class="sub3">Gerade geschlossen</h3><div class="al-list">' + closes.map(card).join("") + "</div>" : "")
+    + '<p class="hint">Gemessen an den letzten zwei Jahren: kleine Lücken (0,5 bis 1 ATR) schließen sich in 15 Handelstagen zu 54 bis 63 %. Große Lücken (ab 2 ATR, meist Zahlen) schließen sich nur zu 8 bis 11 %: da ist ein offener Gap eher der Normalfall. Das Gegenhandeln der Lücke (Einstieg am Schluss des Gap-Tages, Stop 0,5 ATR hinter dem Extrem) brachte im Schnitt 0 bis −0,2 R bei kleinen und −0,45 R bei großen Lücken. Auch das ist ein Hinweis zum Hinschauen, kein Signal.</p>';
+}
+function focusStock(etf, ticker) {
+  S.focus = ticker; selectEtf(etf, false);
+  setTimeout(() => (document.querySelector(".scard.focus") || $("#stocks")).scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"}), 80);
+}
 function renderAlerts() {
   const el = $("#alerts"); if (!el || !S.data) return;
   const list = S.data.sectors.filter(s => s.rot.turn && s.rot.turn.status === "turn").sort((a, b) => ({early: 0, running: 1, late: 2}[a.rot.turn.stage] - {early: 0, running: 1, late: 2}[b.rot.turn.stage]) || b.rot.turn.rel_since - a.rot.turn.rel_since);
@@ -207,8 +238,9 @@ function renderAlerts() {
   el.innerHTML = "<h2>Schau mal rein</h2>" + (mk ? '<p class="hint">' + mk + "</p>" : "")
     + (list.length ? '<div class="al-list">' + list.map(s => { const t = s.rot.turn, st = STAGE[t.stage]; return '<button type="button" class="al" data-etf="' + s.etf + '"><span class="al-h"><b>' + s.etf + "</b> " + esc(s.name) + ' <span class="chip ' + st[1] + '">' + st[0] + "</span></span><span class=\"al-t\">" + esc(turnLine(t)) + ". Mehr Volumen an Steigetagen.</span></button>"; }).join("") + "</div>"
       : '<p class="hint">Gerade hat kein ETF einen Wendepunkt mit Volumen, der zugleich dem S&amp;P 500 davonläuft.</p>')
-    + '<p class="hint">Kein Kaufsignal: Meine Tests haben gezeigt, dass solche Wenden keinen verlässlichen Vorteil gegenüber dem Zufall bringen. Es ist eine Erinnerung, wo ein Blick lohnt.</p>';
-  el.querySelectorAll(".al").forEach(b => b.addEventListener("click", () => pickEtf(b.dataset.etf, true)));
+    + '<p class="hint">Kein Kaufsignal: Meine Tests haben gezeigt, dass solche Wenden keinen verlässlichen Vorteil gegenüber dem Zufall bringen. Es ist eine Erinnerung, wo ein Blick lohnt.</p>'
+    + gapHtml();
+  el.querySelectorAll(".al").forEach(b => b.addEventListener("click", () => b.dataset.ticker ? focusStock(b.dataset.etf, b.dataset.ticker) : pickEtf(b.dataset.etf, true)));
 }
 function extText(e) {
   if (!e || e.dist50 == null) return '<p class="hint">Zu wenig Kursverlauf für die EMAs.</p>';
@@ -238,7 +270,7 @@ function renderDetail() {
   el.hidden = false;
   el.innerHTML = '<div class="dt-head"><div><h3><b>' + s.etf + "</b> " + esc(s.name) + '</h3><p class="hint">Letzte ' + winName + ": " + '<b class="' + (r.now >= 0 ? "up" : "dn") + '">' + nf(100 * r.now, 1, true) + " PP</b> gegenüber dem S&amp;P 500 (ETF " + nf(100 * r.ret, 1, true) + " %, davor " + nf(100 * r.prev, 1, true) + " PP)"
     + (cm != null ? ", Geldfluss " + nf(cm, 2, true) : "") + '.</p></div><div class="dt-btns"><button type="button" class="btn" id="dt-stocks">Aktien ansehen</button><button type="button" class="btn ghost" id="dt-close" aria-label="Schließen">✕</button></div></div>'
-    + '<div class="dt-grid"><div><h4>Kerzen, letzte ' + c.length + " Tage</h4>" + candleSvg(c, n, W > 700 ? W / 2 - 12 : W, s.rot.turn) + '<p class="hint"><span class="lg e200"></span> 200er EMA <span class="lg e50"></span> 50er EMA (gestrichelt) <span class="lg tn"></span> Wendepunkt. Grün = Schluss über Eröffnung, das getönte Feld sind die gewählten ' + winName + '.</p></div>'
+    + '<div class="dt-grid"><div><h4>Kerzen, letzte ' + c.length + " Tage</h4>" + candleSvg(c, n, W > 700 ? W / 2 - 12 : W, s.rot.turn, s.rot.gaps) + '<p class="hint"><span class="lg e200"></span> 200er EMA <span class="lg e50"></span> 50er EMA (gestrichelt) <span class="lg tn"></span> Wendepunkt <span class="lg gp"></span> Kurslücke. Grün = Schluss über Eröffnung, das getönte Feld sind die gewählten ' + winName + '.</p></div>'
     + "<div><h4>Im Verhältnis zum S&amp;P 500</h4>" + relSvg(rel, n, W > 700 ? W / 2 - 12 : W) + '<p class="hint">Beide starten bei 100. Die dicke Linie ist der ETF, die graue der S&amp;P 500. Liegt die dicke Linie darüber, läuft der ETF dem Index davon.</p></div></div>'
     + "<h4>Wendepunkt</h4>" + turnText(s.rot.turn) + "<h4>Wie weit ist er schon gelaufen?</h4>" + extText(s.rot.ext)
     + "<h4>" + verb + "</h4><div class=\"pt-list\">" + p.list.map(x => '<div class="pt-row"><span><b>' + x.etf + "</b> " + esc(x.name) + '</span><span class="pt-bar"><i style="width:' + Math.round(x.share * 100) + '%;background:var(' + (p.isG ? "--lag" : "--lead") + ')"></i></span><span class="pt-v">' + Math.round(x.share * 100) + " % · " + nf(100 * x.v, 1, true) + " PP</span></div>").join("") + "</div>"
@@ -290,12 +322,15 @@ function renderStocks() {
   if (!done) { prog.textContent = "Lade die Bestände von State Street und die Kurse der 40 größten Werte von " + S.sel + " (beim ersten Mal etwa 15 Sekunden) ..."; box.innerHTML = '<div class="skel"></div><div class="skel"></div>'; return; }
   const d = done;
   prog.textContent = d.scored + " Werte (" + nf(d.weight_covered, 0) + " % des Fonds, Holdings vom " + d.holdings_asof + "). " + d.etf + ": 1 Woche " + pct(d.etf_ret.ret5) + ", 1 Monat " + pct(d.etf_ret.ret20) + ", 3 Monate " + pct(d.etf_ret.ret60) + ". " + Math.round(100 * d.breadth.beat_etf20) + " % der Werte schlagen den ETF auf 1 Monat.";
-  const hidden = d.stocks.filter(extended).length, list = d.stocks.filter(s => S.showExt || !extended(s)).sort((a, b) => b[key] - a[key]).slice(0, 12);
+  const hidden = d.stocks.filter(extended).length, foc = d.stocks.find(s => s.ticker === S.focus), list = d.stocks.filter(s => (S.showExt || !extended(s)) && s !== foc).sort((a, b) => b[key] - a[key]).slice(0, 12);
+  if (foc) list.unshift(foc);
   prog.textContent += (S.showExt ? "" : " " + hidden + " schon stark gelaufene Werte sind ausgeblendet.");
   box.innerHTML = list.map(s => {
     const p = planFor(s), up = s.ret20 >= 0;
-    return '<article class="scard"><div class="row"><div><h3>' + s.ticker + ' <span>' + esc(s.name.slice(0, 24)) + '</span></h3><div class="chips" style="margin-top:6px"><span class="chip ' + (s[key] > 0 ? "lead" : "lag") + '">' + pp(100 * s[key]) + " gegen " + d.etf + "</span>"
-      + '<span class="chip sig">' + nf(s.weight, 2) + " % des ETF</span>" + (s.accel > 0 ? '<span class="chip lead">wird schneller</span>' : "") + (extended(s) ? '<span class="chip weak">schon stark gelaufen</span>' : "") + "</div></div>" + spark(s.spark, up) + "</div>"
+    const g0 = (s.gaps || [])[0], cw = Math.max(280, Math.round(box.clientWidth - 36));
+    const gapBlock = s.candles && s.gaps && s.gaps.length ? '<details class="gchart"' + (s === foc ? " open" : "") + "><summary>" + (g0 ? esc(GAPST[g0.status]) + ": " + esc(gapLine(g0)) : "Chart") + "</summary>" + candleSvg(s.candles, 0, cw, null, s.gaps) + '<p class="hint"><span class="lg e200"></span> 200er EMA <span class="lg e50"></span> 50er EMA <span class="lg gp"></span> Kurslücke (offen kräftig, geschlossen blass)</p></details>' : "";
+    return '<article class="scard' + (s === foc ? " focus" : "") + '"><div class="row"><div><h3>' + s.ticker + ' <span>' + esc(s.name.slice(0, 24)) + '</span></h3><div class="chips" style="margin-top:6px"><span class="chip ' + (s[key] > 0 ? "lead" : "lag") + '">' + pp(100 * s[key]) + " gegen " + d.etf + "</span>"
+      + '<span class="chip sig">' + nf(s.weight, 2) + " % des ETF</span>" + (s.accel > 0 ? '<span class="chip lead">wird schneller</span>' : "") + (extended(s) ? '<span class="chip weak">schon stark gelaufen</span>' : "") + (g0 && g0.days <= 10 ? '<span class="chip ' + (g0.status === "closed" ? "sig" : g0.type === "up" ? "lead" : "lag") + '">Gap ' + (g0.type === "up" ? "▲ " : "▼ ") + GAPST[g0.status] + "</span>" : "") + "</div></div>" + spark(s.spark, up) + "</div>" + gapBlock
       + '<div class="mets"><div><span>Kurs</span><b>' + px(s.close) + "</b></div><div><span>1 Woche</span><b>" + pct(s.ret5) + "</b></div><div><span>1 Monat</span><b>" + pct(s.ret20) + "</b></div><div><span>zum 50er</span><b>" + pct(s.dist50) + "</b></div><div><span>zum 200er</span><b>" + pct(s.dist200) + "</b></div><div><span>RSI</span><b>" + nf(s.rsi, 0) + "</b></div><div><span>ATR</span><b>" + nf(100 * s.atr_pct, 1) + "&nbsp;%</b></div></div>"
       + '<div class="plan"><div><span>Einstieg</span><b>' + px(p.entry) + " (letzter Schluss)</b></div>"
       + "<div><span>Stop " + (p.atrCap ? "(3 ATR, das 10-Tage-Tief liegt bei " + px(p.low10) + ")" : "(unter dem 10-Tage-Tief)") + "</span><b>" + px(p.stop) + " (" + nf(-100 * p.stopPct, 1, true) + "&nbsp;%)</b></div>"
@@ -311,7 +346,7 @@ async function loadAll() {
   for (const etf of first) {
     try { const r = await sectorData(etf); S.loaded[etf] = r; S.breadth[etf] = r.breadth; }
     catch (e) { S.breadth[etf] = null; if (etf === S.sel) $("#stock-list").innerHTML = '<div class="err">' + esc(e.message) + "</div>"; }
-    refreshTableSoon();
+    refreshTableSoon(); renderAlerts();
     if (etf === S.sel) renderStocks();
   }
 }
